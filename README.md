@@ -1,156 +1,268 @@
-# fresh4k
+# IP TV (fresh4k)
 
-A small, remote-friendly portal UI for a MAG set-top box, backed by a
-provider's Stalker/Ministra API (MAC-based auth). The box loads the UI from
-this server; the server fetches channels, VOD and stream links from the
-provider on the box's behalf.
+A Netflix-style TV interface for IPTV providers that use a **Stalker / Ministra
+portal** (the kind a MAG box logs in to with its MAC address). It shows your
+provider's movies, series and live channels in one app, with resume points, My
+List, search, a weather widget, voice search and a PIN lock for adult content.
 
-It has two front ends on the same code: the **MAG544w3** set-top box (1280×720,
-old WebKit) and an **LG webOS TV** app, which runs the UI and a small Node
-service on the TV itself. The UI is plain ES5 with no build step; the server is
-Python 3.7+ with no dependencies.
+It runs on:
 
-What it offers: movies and series (browse by category, search, seasons and
-episodes, resume), live TV by genre, subtitles with a timing adjustment, and
-server-side My List, Continue watching and watched-episode tracking. Adult
-categories sit behind a PIN.
+- **Android TV** (tested on a Sony BRAVIA, Android 9). The TV app also serves
+  the interface to a **MAG box** on your network, so the box needs no computer.
+- **MAG set-top boxes** (tested on a MAG424 and MAG544w3), through the Android TV
+  app above or through `server.py` on any computer.
+- **LG webOS TVs**: see [tv/README.md](tv/README.md).
 
-## Layout
+## Screenshots
+
+These screenshots use the built-in demo data (`MOCK=1`), so the titles and
+posters are made up. With your provider you'll see real posters and channel logos.
+
+| Home | Movies & Series |
+|---|---|
+| ![Home screen](docs/screenshots/home.png) | ![Movies & Series](docs/screenshots/movies.png) |
+| **A title's page** | **Live TV** |
+| ![A title's page](docs/screenshots/title.png) | ![Live TV](docs/screenshots/live.png) |
+| **Search** | |
+| ![Search](docs/screenshots/search.png) | |
+
+## How it fits together
 
 ```
-server.py          # HTTP server: serves web/, exposes /api/*, logs in to the provider
-web/               # the UI (index.html, app.css, app.js) — vanilla JS, no framework
-web/subtest.html   # subtitle-timing probe page for on-device testing (not linked from the UI)
-tv/                # LG webOS TV build (standalone app); see tv/README.md
-tv/build.py        # stages web/ and tv/app/ into tv/build/ for packaging
-tv/app/            # webOS app: appinfo, transport.js, and tv/app/service (Node)
-config.example.json  # template for config.json
-config.json        # your box's MAC + device IDs (not committed; see Setup)
-state.json         # My List, resume points, watched episodes (created at runtime, not committed)
-capture.log        # recorded portal requests, if you capture (not committed)
+                 ┌───────────────────────────── Android TV ─────────────────────────────┐
+ IPTV provider ◄─┤  IP TV app: logs in to the provider and plays on the TV              │
+ (Stalker portal)│  + a small built-in server on port 8080 that serves the MAG          │
+                 └───────────────────────────────▲──────────────────────────────────────┘
+                                                 │  http://TV_IP:8080/
+                                            MAG box (Portal 1)
 ```
 
-## Prerequisites
+The TV and the MAG share one login to your provider. The built-in server starts
+when the TV turns on, so you never have to open the app for the MAG to work.
 
-For the MAG server: Python 3.7+. Nothing to install beyond that.
+---
 
-For the LG TV app, the build machine also needs Python 3.7+, Node.js 18+ with
-npm, and the webOS CLI (`@webos-tools/cli` 3.2.6). The full list, plus how to
-turn on Developer Mode on the TV and register it with the build machine, is in
-[tv/README.md](tv/README.md).
+## Complete setup (Android TV + MAG box)
 
-## Setup
+Takes about 30–45 minutes the first time. You need:
 
-1. Copy the example config and fill in your box's details:
+- a Windows, Mac or Linux computer (only for the setup; it can be off afterwards)
+- your IPTV provider's **portal address** (e.g. `http://example-provider.tv`)
+- the **MAC address** your provider registered (on the MAG: Settings → Device
+  info, starts with `00:1A:79:`)
+
+### Step 1: Install the tools on the computer
+
+1. **Python 3**: <https://www.python.org/downloads/>. On Windows, tick
+   *Add Python to PATH* in the installer.
+2. **Android Studio**: <https://developer.android.com/studio>. Open it once and
+   let it finish installing the Android SDK.
+3. **Git** (optional): <https://git-scm.com/>. You can also use GitHub's
+   *Code → Download ZIP*.
+
+Get the code:
+
+```
+git clone https://github.com/anshulbhasin24-design/MAG.git
+cd MAG
+```
+
+### Step 2: Create your config file
+
+Copy the example and open `config.json` in a text editor:
+
+```
+cp config.example.json config.json        # Windows: copy config.example.json config.json
+```
+
+Fill in these two lines for now:
+
+```json
+"portal": "http://your-provider-portal-address",
+"mac": "00:1A:79:XX:XX:XX",
+```
+
+`config.json` holds your box's identity. It is already in `.gitignore`: never
+commit it, post it or share it.
+
+### Step 3: Copy your box's login IDs (one time)
+
+Most providers also check device IDs that the MAG sends when it logs in. The
+easiest way to get them is to let the MAG log in once through `server.py`, which
+records them to `capture.log`.
+
+1. Find your computer's IP address: Windows `ipconfig`, Mac/Linux `ifconfig`
+   (e.g. `192.168.1.20`).
+2. Start the server:
 
    ```
-   cp config.example.json config.json
+   python server.py              # Windows may need: py server.py
    ```
 
-   - `mac` — the box's device MAC (MAG: `00:1A:79:…`, from Settings → Device info).
-     Use the box's `00:1A:79:…` MAC, not the Wi-Fi adapter's own MAC, which the
-     portal rejects.
-   - `device_id`, `device_id2` — **required**. The portal refuses the login
-     without them. Get them from a capture, below.
-   - `sn`, `hw_version`, `hw_version_2`, `signature` — **optional**, not in the
-     example config. Tested: the portal accepts a login without them. The server
-     sends them only if you add them to `config.json`.
-
-   **Getting the login values (capture)**
-
-   1. Start the server, then point the box's Portal 1 at
-      `http://<this-host>:<port>/stalker_portal/c/` and reboot the box.
-   2. The server proxies the real portal and writes every request to
-      `capture.log`, including the full query string. Find the login request:
-
-      ```
-      grep 'action=get_profile' capture.log | tail -1
-      ```
-
-   3. Copy the values for `device_id` and `device_id2` (the `device_id=` and
-      `device_id2=` parameters) from that line into `config.json`.
-   4. Set Portal 1 back to this server, and keep `capture.log` out of git (it is
-      already in `.gitignore`).
-
-   Don't paste these values into the README, a commit, or a chat. They identify your box.
-   - `timezone` — e.g. `America/Toronto`.
-   - `vod_categories` (optional) — a flat list of category IDs to show in the
-     Movies & Series menu, in order. Empty/omitted shows every category.
-   - `vod_groups` (optional) — organise the menu under section headers, e.g.
-     `[{"title": "HINDI", "ids": ["19", "15"]}, ...]`. Takes precedence over
-     `vod_categories`. Headers are shown as non-selectable dividers.
-
-2. Run it:
+3. On the MAG: **Settings → Servers → Portals**, set **Portal 1** to
+   `http://COMPUTER_IP:8080/stalker_portal/c/`, save, and reboot the box. It
+   now logs in to your provider through the computer, and its usual portal
+   appears.
+4. On the computer, find the login line:
 
    ```
-   python3 server.py            # uses config.json
-   MOCK=1 python3 server.py     # fake data, to try the UI in a desktop browser
+   grep "action=get_profile" capture.log | tail -1
+   # Windows PowerShell: Select-String "action=get_profile" capture.log | Select-Object -Last 1
    ```
 
-   Mock mode needs no `config.json`. It draws its own posters, has an adult
-   row with the PIN `0000`, and `MOCK_DELAY=0.8` (seconds) slows every reply
-   down so the loading states can be seen.
+5. Copy these values from that line into `config.json`:
+   `device_id`, `device_id2`, `sn`, `hw_version`, `hw_version_2`
+   (add the keys that aren't in the file yet, e.g. `"sn": "…",`).
+6. Stop the server with **Ctrl+C**. You can delete `capture.log` now.
 
-3. On the MAG, set **Settings → Servers → Portals → Portal 1** to
-   `http://<this-host>:<port>/` (e.g. `http://10.0.0.7:8080/`). Keep
-   `http://fresh4k.cc` as Portal 2 to fall back to the provider's own portal.
+### Step 4: Personalise the config (optional)
 
-Run only one portal at a time: the provider allows a single login per device,
-so the stock portal and this server will log each other out if used together.
+| Setting | What it does | Example |
+|---|---|---|
+| `timezone` | Your time zone | `"America/Toronto"` |
+| `weather` | The weather widget beside the clock. Look up your city's latitude and longitude on a map. `unit` is `C` or `F` | `{"city": "London", "lat": 51.51, "lon": -0.13, "unit": "C"}` |
+| `adult_pin` | Turns on the PIN-locked adult section. Leave it empty to hide adult content completely | `"1234"` |
+| `vod_groups` | Organises the Movies & Series menu into sections of your provider's category IDs. The first section fills the Home screen | see `config.example.json` |
 
-## Screens
+### Step 5: Turn on developer mode on the TV
 
-- **Home** opens first. A row of **Continue watching**, a row of **My List**,
-  then one row for each category in the first section of the Movies & Series
-  menu (the first `vod_groups` entry; without groups, the first eight
-  categories). The top of the screen describes the title under the cursor.
-- **Movies & Series**, **Live TV**: categories on the left, the list on the
-  right. Coming back to a category puts the cursor where it was.
-- **Search**: results appear as you type. Earlier searches are listed on the left.
-- **My List**: the titles you saved, and everything in Continue watching.
-- **A title's page**: play or resume, seasons and episodes (watched episodes
-  are marked; the cursor starts on the next one), My List.
-- **Playback**: when an episode ends, the next one starts after a 10-second
-  countdown, into the next season too. A series stays in Continue watching,
-  pointing at the next episode.
+1. **Settings → Device Preferences → About**, highlight **Build** and press
+   **OK** seven times. You'll see "You are now a developer".
+2. **Settings → Device Preferences → Developer options**: turn on **USB
+   debugging** (and **Network debugging** if it's listed).
+3. Note the TV's IP address: **Settings → Network & Internet** → your network
+   (e.g. `192.168.1.35`).
 
-## Remote keys (MAG544w3)
+**Tip:** in your router's settings, reserve this IP address for the TV (often
+called *DHCP reservation*). The MAG finds the TV by its address, so it must not
+change.
+
+### Step 6: Build and install the TV app
+
+1. Open Android Studio → **Open** → choose the `android-tv` folder. Wait for
+   "Gradle sync" to finish.
+2. Connect to the TV. In Android Studio's **Terminal** tab:
+
+   ```
+   adb connect TV_IP:5555
+   ```
+
+   Accept the **Allow USB debugging?** prompt on the TV (tick *Always allow*).
+3. Pick the TV in the device list at the top and press **▶ Run**.
+
+The build copies `web/` and your `config.json` into the app automatically.
+The app, **IP TV**, opens on the TV and appears among your apps.
+
+Command-line alternative (from the `android-tv` folder):
+
+```
+./gradlew installDebug          # Windows: gradlew.bat installDebug
+```
+
+### Step 7: Point the MAG at the TV
+
+1. On a phone or the computer, open `http://TV_IP:8080/` in a browser. You
+   should see the IP TV interface. If you do, the TV is serving the MAG.
+2. On the MAG: **Settings → Servers → Portals**, set **Portal 1** to
+   `http://TV_IP:8080/` and reboot the box.
+
+You're done. The computer is no longer needed, and you can turn **USB
+debugging** off on the TV again.
+
+### Updating later
+
+Edit `config.json` or the files in `web/`, then repeat **Step 6** (turn USB
+debugging on first). The TV app updates in place and keeps your lists. Press
+**Red** on the MAG to reload its portal.
+
+---
+
+## Other setups
+
+**MAG box with a computer instead of an Android TV.** Do steps 1–4, then run
+`python server.py` and leave it running. Set the MAG's Portal 1 to
+`http://COMPUTER_IP:8080/`. The computer must stay on while the MAG is used.
+
+**LG webOS TV.** See [tv/README.md](tv/README.md).
+
+**Try it without a provider.** Demo mode needs no `config.json`:
+
+```
+MOCK=1 python server.py         # Windows PowerShell: $env:MOCK=1; python server.py
+```
+
+Then open <http://localhost:8080/> in a desktop browser. Use the arrow keys,
+Enter and Esc. The demo's adult PIN is `0000`.
+
+## Using it
+
+**Screens**
+
+- **Home**: Continue watching, My List, then rows from your first `vod_groups`
+  section. The top half describes the title under the cursor.
+- **Movies & Series** and **Live TV**: categories on the left, titles or
+  channels on the right. Coming back to a category puts the cursor where it was.
+- **Search**: results appear as you type. Recent searches are listed on the left.
+- **My List**: titles you saved, and everything in Continue watching.
+- **A title's page**: play or resume, seasons and episodes (watched episodes are
+  marked), add to My List.
+- **Playback**: the next episode starts after a 10-second countdown.
+
+**Remote keys**
 
 | Button | Action |
-|--------|--------|
-| Arrows / OK | Navigate / open. In Home's Continue watching row, OK resumes at once |
-| Back | Up one level; during playback, stop |
-| CH+ / CH− | Page through long lists |
-| Play | On a title: play it now, from where you left it |
-| Info | On Home: open the title's page. During playback: show or hide the progress bar |
-| Blue | Add/remove the selected title in My List |
-| Yellow | Remove the selected title from Continue watching |
-| Green | During playback: audio & subtitles |
-| Red | Reload the portal and drop its cached movie and series lists (kept for 24 hours; only the first 5 pages of each list are kept) |
+|---|---|
+| Arrows / OK | Move / open |
+| Back | Back one screen; during playback, stop |
+| CH+ / CH− | Page through long lists; next/previous channel while watching live TV |
+| Play | Play the selected title now, from where you left it |
+| Info | Open the title's page; during playback, show or hide the progress bar |
+| Blue | Add to or remove from My List |
+| Yellow | Remove from Continue watching |
+| Green | During playback: audio and subtitles. On the Search tab (Android TV): voice search |
+| Red | Reload the portal and refresh the cached lists |
+| Mic / Search key (Android TV) | Voice search |
 
-During playback: OK or Play pauses, ◄ ► skip 30 s, Rew/Fwd 2 minutes, ▲ ▼
-5 minutes. Holding a key speeds the skip up (double after 6 steps, four times
-after 12). The line at the bottom of each screen lists the keys that apply there.
+During playback: OK or Play pauses, ◄ ► skip 30 s, Rewind/Fast-forward 2 min,
+▲ ▼ 5 min. Holding a key speeds up the skipping. The bar at the bottom of
+every screen lists the keys that work there. In the audio and subtitles menu,
+**Delay** shifts the subtitle timing.
 
-In the audio & subtitles menu, the **Delay** row shifts subtitle timing: ◄ ►
-moves it 0.25 s, CH+ / CH− 30 s.
+**Voice search** works in the Android TV app (the MAG remote has no microphone).
+Press the remote's mic or search key, or Green on the Search tab, and say a title.
 
-## State
+**Adult content** appears only after you enter `adult_pin`, choose *Adult content (PIN)* in the
+menu: adult categories appear, with a *FOR ADULTS* group in Live TV. It locks again after 2 hours, whenever
+the app restarts or the MAG reloads, or when you choose *Lock adult content*.
+Nothing you watch or search while it's unlocked is saved: no Continue watching,
+resume points, watched marks or recent searches.
 
-My List, resume positions, watched episodes and recent searches are stored
-server-side in `state.json`, so they survive box reboots and firmware resets.
-A title enters Continue watching after 30 seconds of playback and leaves it
-when watched past 95%.
+**Your lists** (My List, resume points, watched episodes, recent searches) are
+kept by the server, so they survive MAG reboots: on the TV in the app's own
+storage, with `server.py` in `state.json`.
 
-## Status
+## Troubleshooting
 
-- Movies & series: browse, play, resume work on-device.
-- The screens described above were rebuilt after that and have been checked in
-  desktop Chrome only: with mock data, with a stand-in for the MAG's player, and
-  through the TV transport. They have not been run on the MAG or the TV yet.
-- Subtitles: the provider's subtitle track is converted to SRT and loaded by the
-  player. Timing can be adjusted from the audio & subtitles menu. Not yet
-  confirmed on-device; `web/subtest.html` is a probe page for checking it.
-- Live TV and Search: implemented, not yet verified on-device.
-- The LG TV build runs the same screens through `tv/app/transport.js`. The
-  portal client runs on the TV in `tv/app/service/`. See [tv/README.md](tv/README.md).
+| Problem | Fix |
+|---|---|
+| "handshake returned no token" or HTTP 429 | The provider is rate-limiting logins. Wait 5–10 minutes. Retrying repeatedly makes it longer |
+| "Device conflict" / "device_id mismatch" | Copy all five IDs again (Step 3), including `sn`, `hw_version` and `hw_version_2` |
+| The TV and the MAG keep logging each other out of the provider's own portal | The provider allows one login per box. Use this app on both (they share one login), not the provider's portal on one of them |
+| The MAG shows a blank or error page | Open `http://TV_IP:8080/` in a browser. If it doesn't load, check that the TV is on and its IP hasn't changed, and open IP TV on the TV once |
+| No weather beside the clock | Check `weather` in `config.json`, rebuild (Step 6) |
+| Adult content doesn't appear | `adult_pin` must be set in `config.json`. Then choose *Adult content (PIN)* in the menu |
+
+## Project layout
+
+```
+android-tv/          Android TV app (Java): UI in a WebView, portal client, MAG server on :8080
+web/                 The interface (index.html, app.css, app.js), plain ES5, no build step
+server.py            The same portal client and MAG server for a computer (Python 3.7+, no dependencies)
+tv/                  LG webOS build; see tv/README.md
+docs/screenshots/    Images used in this README (demo data)
+config.example.json  Template for config.json
+```
+
+Never commit these (they're in `.gitignore`): `config.json` (your MAC and device
+IDs), `state.json`, `capture.log`, and any built `.apk` or `.ipk`, which contain
+your config.

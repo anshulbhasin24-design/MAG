@@ -1,0 +1,27 @@
+# Local, per-box or generated — never commit these.
+# (Keep comments on their own lines: git has no trailing-comment syntax.)
+
+# your MAG's MAC / device IDs
+config.json
+# favorites and resume positions
+state.json
+# recorded portal requests (for debugging)
+capture.log
+
+# TV app staging (contains device IDs) and packaged output
+tv/build/
+*.ipk
+
+# Python / IDE
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+
+# Android TV build output (see android-tv/README.md)
+android-tv/build/
+android-tv/app/build/
+android-tv/.gradle/
+android-tv/local.properties
+# staged copy of web/ and config.json (contains device IDs); see android-tv/stage.py
+android-tv/app/src/main/assets/

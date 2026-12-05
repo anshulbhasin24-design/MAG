@@ -13,6 +13,9 @@ TVs. This is a separate project with its own copy of the code: changing `android
 - `transport.js`: a copy of `tv/app/transport.js`, the page's bridge to the app.
 - `stage.py`: copies `web/`, the two scripts and `config.json` into the app's assets.
 - `app/src/main/AndroidManifest.xml`: leanback and touchscreen not required, as Amazon asks.
+- `install.ps1`: installs the app on a Fire TV and puts its tile next to Netflix (below).
+- `icon/`: the launcher art. `logo.html` is the design; `make-icons.ps1` draws it into
+  `app/src/main/res` (the wide `banner.png` and the square `ic_launcher.png`).
 
 A fix to the shared Java code (in `android-tv/`) has to be copied here by hand.
 
@@ -50,31 +53,56 @@ Android Studio's **Terminal** tab already has it on the path.
 2. **Settings → My Fire TV → Developer options**: turn on **ADB debugging**.
 3. **Settings → My Fire TV → About → Network**: note the IP address (e.g. `192.168.1.40`).
 
-## Build and install
+## Build and install (Windows)
+
+From the repo folder, with the Fire TV's IP address:
 
 ```
-adb connect FIRE_IP:5555
+powershell -ExecutionPolicy Bypass -File fire-tv\install.ps1 -Ip FIRE_IP
 ```
 
-The first time, the Fire TV asks **Allow USB debugging?**. Tick *Always allow from this
-computer* and choose **OK**. Then run `adb connect` again. `adb devices` should list the
-stick as `device`, not `unauthorized`.
+The first time, the Fire TV asks **Allow USB debugging?**: tick *Always allow from this
+computer* and choose **OK** (the script waits for it). The script then:
 
-Then, from the `fire-tv` folder:
+1. builds the app (`gradlew assembleDebug`, which also stages `web/` and `config.json`)
+2. installs it. If it is already installed, it is reinstalled from scratch, with its data
+   (My List, resume points, settings) backed up first and put back after. A fresh install
+   is the only way to make Fire TV show a new icon: it keeps the old one on updates, even
+   after a restart.
+3. moves the **IP TV** tile to right after **Netflix** in Your Apps & Games, which puts it
+   on the home screen's apps row
+4. opens the app
+
+Run the same command again after changing `config.json` or `web/`. Options:
+
+| Option | Does |
+|---|---|
+| `-Ip ADDRESS` | The Fire TV's address. Leave it out if adb sees only one device, or only one Fire TV is on the network |
+| `-Update` | Update in place: faster and keeps the tile where it is, but a changed icon won't show |
+| `-Icons` | Redraw the icons from `icon/logo.html` first |
+| `-NoBuild` | Install the APK that is already built |
+| `-NoPin` | Leave the tile where it is |
+
+**By hand** (any computer): `adb connect FIRE_IP:5555`, then from `fire-tv`:
+`gradlew installDebug` and `adb shell am start -n com.fresh4k.firetv/.FireMainActivity`. To
+place the tile: open the apps grid (the **⊞** tile on the home row) → **My Apps** → highlight
+**IP TV** → **☰** → **Move**, then move it next to Netflix and press **OK**.
+
+## The icon
+
+Fire TV's home row shows a sideloaded app's **square icon** (`ic_launcher.png`) with grey
+bars beside it, not its wide banner, so the square icon carries the whole "IP TV" logo. The
+Your Apps & Games grid may show a plain blue ▶ placeholder for it instead: that comes from
+Fire TV, not from the app.
+
+To change the design, edit `icon/logo.html` (open it in a browser to preview), then:
 
 ```
-gradlew.bat installDebug        # Mac/Linux: ./gradlew installDebug
-adb shell am start -n com.fresh4k.firetv/.FireMainActivity
+powershell -ExecutionPolicy Bypass -File fire-tv\icon\make-icons.ps1
 ```
 
-Or in Android Studio: **Open** the `fire-tv` folder, pick the Fire TV in the device list
-and press **▶ Run**.
-
-**IP TV** then appears under **Your Apps & Channels** (or the **⋯** apps tile on the home
-screen). To put it on the home row: highlight it, press **☰**, choose **Move to front**.
-
-To update later, edit `config.json` or `web/`, then `adb connect` and `installDebug`
-again. Your lists are kept.
+It needs Microsoft Edge or Chrome. Commit the images it writes. `install.ps1 -Icons` does
+both steps and installs the result.
 
 ## The Fire TV remote
 
@@ -100,8 +128,8 @@ recognizer, which most don't. Use dictation on the keyboard instead.
 
 ## Not tested yet: check these on the Fire TV first
 
-Installed and opened on a Fire TV Stick 4K Max (Fire OS 7): it logs in and shows the Home
-screen. `firetv.js` was tested in a browser with simulated key presses. Not yet checked on
+Installed with `install.ps1` on a Fire TV Stick 4K Max (Fire OS 7): it logs in, shows the
+Home screen, and its tile sits next to Netflix with the IP TV icon. `firetv.js` was tested in a browser with simulated key presses. Not yet checked on
 the stick:
 
 - **Keyboard**: OK on the search field opens the Fire TV keyboard, typing updates the

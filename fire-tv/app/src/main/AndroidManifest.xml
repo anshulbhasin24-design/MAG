@@ -18,6 +18,8 @@
         </intent>
     </queries>
 
+    <!-- Fire TV's home row shows a sideloaded app's square icon (not its banner), so
+         ic_launcher carries the full "IP TV" logo too. -->
     <application
         android:label="IP TV"
         android:banner="@drawable/banner"

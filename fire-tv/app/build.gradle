@@ -21,8 +21,8 @@ android {
         applicationId 'com.fresh4k.firetv'
         minSdk 22          // Fire OS 5, the oldest Fire TV Stick still in use
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 3
+        versionName '0.1.2'
     }
 
     compileOptions {

@@ -12,6 +12,9 @@ It runs on:
 - **MAG set-top boxes** (tested on a MAG424 and MAG544w3), through the Android TV
   app above or through `server.py` on any computer.
 - **LG webOS TVs**: see [tv/README.md](tv/README.md).
+- **Amazon Fire TV** (Fire TV Stick, Cube, Fire TV Edition TVs): see
+  [fire-tv/README.md](fire-tv/README.md). It is the Android TV app, adapted to the Fire TV
+  remote.
 
 ## Screenshots
 
@@ -185,6 +188,9 @@ debugging on first). The TV app updates in place and keeps your lists. Press
 
 **LG webOS TV.** See [tv/README.md](tv/README.md).
 
+**Amazon Fire TV.** Do steps 1–4, then follow [fire-tv/README.md](fire-tv/README.md).
+The Fire TV can also serve the MAG, as in Step 7.
+
 **Try it without a provider.** Demo mode needs no `config.json`:
 
 ```
@@ -256,6 +262,7 @@ storage, with `server.py` in `state.json`.
 
 ```
 android-tv/          Android TV app (Java): UI in a WebView, portal client, MAG server on :8080
+fire-tv/             Fire TV app: a separate copy of the Android TV app, adapted to the Fire TV remote
 web/                 The interface (index.html, app.css, app.js), plain ES5, no build step
 server.py            The same portal client and MAG server for a computer (Python 3.7+, no dependencies)
 tv/                  LG webOS build; see tv/README.md

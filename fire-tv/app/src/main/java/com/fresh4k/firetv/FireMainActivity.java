@@ -115,10 +115,14 @@ public class FireMainActivity extends MainActivity {
 
     // SHOW_FORCED: the page focused the field from script, not from a tap, and an implicit
     // request can be ignored then.
+    // requestFocus() only when the WebView lacks focus: on a WebView that has it, Chromium
+    // treats it as focus arriving from outside and moves the page's focus to its first
+    // focusable element (the side list), away from the search field. The keyboard then has
+    // no field to type into and doesn't open.
     @SuppressWarnings("deprecation")
     private void showKeyboard() {
         if (web == null) return;
-        web.requestFocus();
+        if (!web.hasFocus()) web.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null && !imm.showSoftInput(web, InputMethodManager.SHOW_FORCED)) {
             imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);

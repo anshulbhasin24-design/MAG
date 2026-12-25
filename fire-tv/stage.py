@@ -2,7 +2,7 @@
 """Stage the UI and the portal config into the Fire TV app's assets.
 
 Copies web/ into app/src/main/assets/web/ with this folder's transport.js (the page's
-bridge to the app) and firetv.js (the Fire TV remote), and writes your config.json, merged
+bridge to the app), firetv.js (the Fire TV remote) and theme.css (the Fire TV look), and writes your config.json, merged
 with the defaults below, to app/src/main/assets/config.json. Gradle runs this on every
 build; by hand:
 
@@ -23,6 +23,7 @@ ROOT = os.path.dirname(HERE)
 ASSETS = os.path.join(HERE, "app", "src", "main", "assets")
 OUT_WEB = os.path.join(ASSETS, "web")
 SCRIPTS = ["transport.js", "firetv.js"]   # from this folder, loaded in this order before app.js
+THEME = "theme.css"                       # from this folder: the Fire TV look, over app.css
 
 # The portal settings config.json may leave out (the same values the other builds use).
 DEFAULTS = {
@@ -66,6 +67,12 @@ def main():
         sys.exit("web/index.html changed: update stage.py's script anchor")
     tags = "".join('<script src="%s"></script>\n' % js for js in SCRIPTS)
     page = page.replace(anchor, tags + anchor)
+    # The Fire TV look (theme.css), after app.css so that it wins. The MAG copy keeps app.css alone.
+    css_anchor = '<link rel="stylesheet" href="app.css">'
+    if css_anchor not in page:
+        sys.exit("web/index.html changed: update stage.py's stylesheet anchor")
+    shutil.copy(os.path.join(HERE, THEME), OUT_WEB)
+    page = page.replace(css_anchor, css_anchor + '\n<link rel="stylesheet" href="%s">' % THEME)
     with open(index, "w") as f:
         f.write(page)
 

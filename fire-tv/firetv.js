@@ -21,7 +21,16 @@
   function $(id) { return document.getElementById(id); }
   function text(el) { return (el.textContent || '').replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
 
-  function keyboard() { if (window.fkFire) fkFire.keyboard(); }
+  // Opens the Fire TV keyboard on the focused field. If anything moves the page's focus off
+  // the field meanwhile, it goes back, so the keyboard types into the field.
+  function keyboard() {
+    var a = document.activeElement;
+    var field = a && (a.id === 'search' || a.id === 'find' || a.id === 'pin') ? a : null;
+    if (window.fkFire) fkFire.keyboard();
+    if (field) setTimeout(function () {
+      if (document.activeElement !== field && document.body.className.indexOf('z-' + field.id) >= 0) field.focus();
+    }, 150);
+  }
 
   function sendKey(code) {
     var e = document.createEvent('Event');
@@ -53,9 +62,23 @@
 
   var HINTS = ['hint', 'osd-hint', 'u-hint', 'pin-hint'];
 
+  // The app's zone for each text field (body class z-search, z-find, z-pin).
+  var FIELDS = { search: 1, find: 1, pin: 1 };
+  function inZone(id) { return new RegExp('(^| )z-' + id + '( |$)').test(document.body.className); }
+
+  // Typing: the focused field is the one the app is on. After the keyboard's Next the field
+  // can keep the page's focus while the app has moved on to the results, so focus alone
+  // isn't enough: OK there must open the title, not the keyboard again.
   function isTyping() {
     var a = document.activeElement, id = a && a.id;
-    return id === 'search' || id === 'find';
+    return (id === 'search' || id === 'find') && inZone(id);
+  }
+
+  // A field left focused outside its zone: let go of it, so the remote's keys and the
+  // hints follow the app, and the Fire TV keyboard doesn't come back on it.
+  function releaseField() {
+    var a = document.activeElement, id = a && a.id;
+    if (FIELDS[id] && !inZone(id)) a.blur();
   }
 
   // Rewrites one hint bar for this remote. Setting a class doesn't fire the observer
@@ -170,13 +193,19 @@
     if (k === MENU) { stop(e); openMenu(); return; }
     if (k === OK && e.fkSelect) {               // the remote's OK (not the keyboard's Enter)
       var a = document.activeElement;
-      if (isTyping() || (a && a.id === 'pin' && !a.value)) { stop(e); keyboard(); }
+      if (isTyping() || (a && a.id === 'pin' && !a.value && inZone('pin'))) { stop(e); keyboard(); }
     }
   }, true);
 
+  // After app.js has handled a key (it may have changed zone), and whenever a field gains
+  // focus, drop a field the app is no longer on.
+  document.addEventListener('keydown', function () { setTimeout(releaseField, 0); }, false);
+
   // The PIN prompt has no other way to type: open the keyboard with it.
   document.addEventListener('focusin', function (e) {
-    if (e.target && e.target.id === 'pin') keyboard();
+    var id = e.target && e.target.id;
+    if (FIELDS[id] && !inZone(id)) { setTimeout(releaseField, 0); return; }
+    if (id === 'pin') keyboard();
   }, false);
 
   watchHints();

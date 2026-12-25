@@ -12,6 +12,7 @@ Python 3.7+, standard library only.
     MOCK=1 python3 server.py          # fake data, for testing in a browser
 """
 import concurrent.futures
+import datetime
 import hashlib
 import html
 import json
@@ -55,7 +56,17 @@ def remember(cache, key, value, limit):
         del cache[next(iter(cache))]
 
 
-def group_live(genres):
+def lang_rank(cfg, title):
+    """Where a category or group goes: its place in config "language_order", else after them all."""
+    order = cfg.get("language_order") or []
+    prefix = str(title or "").split("|")[0].strip().upper()
+    for i, names in enumerate(order):
+        if prefix in [str(n).strip().upper() for n in names]:
+            return i
+    return len(order)
+
+
+def group_live(genres, cfg=None):
     """Two-level Live TV menu. Returns (top, subs):
       top  - All, then one row per group (ENGLISH (21) >, SPORTS (25) >, ...)
       subs - {group: [genres in that group]}; a group with one genre goes to OTHER.
@@ -72,7 +83,9 @@ def group_live(genres):
             order.append(key)
         groups[key].append((g, parts))
     others = []
-    for key in sorted(order):                       # groups and their genres sorted by name
+    cfg = cfg or DEFAULTS
+    order = sorted(order, key=lambda k: (lang_rank(cfg, k), k))   # English, Hindi..., then by name
+    for key in order:                               # groups and their genres sorted by name
         items = groups[key]
         if len(items) >= 2:
             subs[key] = [{"id": g["id"], "title": " | ".join(p.strip() for p in parts[1:]).strip() or key}
@@ -83,7 +96,7 @@ def group_live(genres):
         subs.setdefault("OTHER", []).extend(others)
     for key in subs:
         subs[key].sort(key=lambda t: t["title"].upper())
-    for key in sorted(order) + ["OTHER"]:
+    for key in order + ["OTHER"]:
         if key in subs and not any(t.get("group") == key for t in top):
             top.append({"id": "grp:" + key, "title": "%s (%d)  >" % (key, len(subs[key])), "group": key})
     return top, subs
@@ -111,6 +124,10 @@ DEFAULTS = {
     # [{"title": "HINDI", "ids": ["19", "15"]}, ...]. Takes precedence over
     # vod_categories. Empty = no grouping.
     "vod_groups": [],
+    # Movies & Series and Live TV list these languages first, in this order; everything else
+    # follows in its usual order. Each entry is the names a category or channel group starts
+    # with ("ENGLISH | NEW RELEASE" starts with ENGLISH). Mirrored in tv/build.py.
+    "language_order": [["ENGLISH", "HOLLYWOOD"], ["HINDI", "BOLLYWOOD"]],
     "mock": False,
 }
 
@@ -133,6 +150,52 @@ def load_config():
 
 class AuthError(Exception):
     pass
+
+
+# -- Subscription days left, for the header (beside the weather) ---------------
+# The portal gives the end date in get_profile ("expire_billing_date":
+# "2026-12-12 00:00:00") and in account_info get_main_info ("end_date":
+# "12.12.2026 (-1 days)"). Mirrored in android-tv Portal.java and
+# tv/app/service/services.js.
+ACCOUNT_TTL = 3600
+LOGIN_RETRY = 30            # after a refused login, wait this long before logging in again
+
+
+def expiry_date(profile, info=None):
+    """The subscription's last date as a datetime.date, or None if the portal gave none."""
+    for v in ((profile or {}).get("expire_billing_date"), (profile or {}).get("end_date"),
+              (info or {}).get("end_date")):
+        v = str(v or "")
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", v)
+        if m:
+            y, mo, d = m.groups()
+        else:
+            m = re.match(r"^(\d{2})\.(\d{2})\.(\d{4})", v)
+            if not m:
+                continue
+            d, mo, y = m.groups()
+        try:
+            return datetime.date(int(y), int(mo), int(d))
+        except ValueError:
+            continue
+    return None
+
+
+def account_reply(profile, info=None):
+    """{expires: "YYYY-MM-DD", days: n, active: bool}; days <= 0 means expired. {} if unknown."""
+    end = expiry_date(profile, info)
+    status = str((profile or {}).get("status", "0"))
+    if not end:
+        return {"active": status == "0"} if status != "0" else {}
+    return {"expires": end.isoformat(), "days": (end - datetime.date.today()).days, "active": status == "0"}
+
+
+def refused_message(profile):
+    """Why get_profile said no, in words the TV can show."""
+    end = expiry_date(profile)
+    if end and end <= datetime.date.today():
+        return "Your IPTV subscription expired on %s. Renew it with your provider." % end.isoformat()
+    return "portal login refused (status %s): %s" % ((profile or {}).get("status"), (profile or {}).get("msg") or "")
 
 
 # -- Weather for the header (Open-Meteo: free, no signup) -----------------------
@@ -286,6 +349,7 @@ class Stalker:
         self.cache_lock = threading.Lock()          # guards both dicts (requests run in threads)
         self.cache_started = time.time()            # the whole cache is emptied every 24h
         self.adult_unlocked = False                 # set by the PIN; resets when the server restarts
+        self.profile = ({}, 0)                      # last get_profile answer and when
         self.adult_unlocked_at = 0
 
     # -- transport ---------------------------------------------------------
@@ -324,6 +388,16 @@ class Stalker:
         only when set in config.json. Everything else the MAG's own portal sends
         was tested and found unnecessary (see README).
         """
+        last, at = self.profile
+        if last and str(last.get("status", "0")) != "0" and time.time() - at < LOGIN_RETRY:
+            raise RuntimeError(refused_message(last))   # refused moments ago: the portal rate-limits logins
+        profile = self._session()
+        if str(profile.get("status", "0")) != "0":
+            self.token = None                       # a refused login must not be used
+            raise RuntimeError(refused_message(profile))
+
+    def _session(self):
+        """Handshake + get_profile; returns the profile without judging it."""
         self.token = None
         js = self._request({"type": "stb", "action": "handshake", "token": "", "prehash": "false"})
         self.token = js["token"]
@@ -334,9 +408,30 @@ class Stalker:
             if c.get(key):
                 params[key] = c[key]
         profile = self._request(params)
-        status = str((profile or {}).get("status", "0"))
-        if status != "0":
-            raise RuntimeError("portal login refused (status %s): %s" % (status, profile.get("msg", "")))
+        profile = profile if isinstance(profile, dict) else {}
+        self.profile = (profile, time.time())
+        return profile
+
+    def account(self):
+        """Days left on the subscription. Asked again once an hour; works when expired too."""
+        hit = getattr(self, "_account", None)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        with self.lock:
+            profile, at = self.profile               # the last login's profile, if recent: no extra login
+            if not profile or time.time() - at >= ACCOUNT_TTL:
+                profile = self._session()
+                if str(profile.get("status", "0")) != "0":
+                    self.token = None
+            info = {}
+            if not expiry_date(profile) and self.token:    # older portals: date only in get_main_info
+                try:
+                    info = self._request({"type": "account_info", "action": "get_main_info"}) or {}
+                except Exception:
+                    pass
+        data = account_reply(profile, info if isinstance(info, dict) else {})
+        self._account = (time.time() + ACCOUNT_TTL, data)
+        return data
 
     def _expire_if_due(self):
         """Empty every cache once 24h have passed since the last clear. Caller holds cache_lock."""
@@ -502,7 +597,7 @@ class Stalker:
         wanted = [str(x) for x in self.cfg.get("vod_categories") or []]
         if wanted:                                   # keep only these, in this order
             return [by_id[i] for i in wanted if i in by_id]
-        return cats
+        return sorted(cats, key=lambda c: lang_rank(self.cfg, c["title"]))   # stable: provider order within
 
     def vod_categories(self):
         out = self._vod_category_list()
@@ -704,7 +799,7 @@ class Stalker:
                 genres.append({"id": str(g["id"]), "title": title})
             elif not lock:
                 adult.append({"id": str(g["id"]), "title": title.split("|")[-1].strip()})
-        top, subs = group_live(genres)
+        top, subs = group_live(genres, self.cfg)
         if group is None:
             row = self.adult_row()
             return top + adult + ([row] if row else [])
@@ -784,6 +879,10 @@ class Mock:
 
     def __init__(self):
         self.adult_unlocked = False
+
+    def account(self):
+        end = datetime.date.today() + datetime.timedelta(days=23)
+        return {"expires": end.isoformat(), "days": 23, "active": True}
 
     def vod_categories(self):
         rows = [{"id": str(i), "title": t} for i, t in enumerate(self.CATS, 1)]
@@ -890,6 +989,7 @@ def make_handler(backend, cfg):
         "/api/live/channels": lambda q: backend.live_channels(q.get("genre", "*"), int(q.get("page", 1))),
         "/api/live/link": lambda q: backend.live_link(q["cmd"]),
         "/api/weather": lambda q: weather(cfg),
+        "/api/account": lambda q: backend.account(),
     }
 
     class Handler(SimpleHTTPRequestHandler):

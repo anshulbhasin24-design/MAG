@@ -124,6 +124,7 @@ records them to `capture.log`.
 |---|---|---|
 | `timezone` | Your time zone | `"America/Toronto"` |
 | `weather` | The weather widget beside the clock. Look up your city's latitude and longitude on a map. `unit` is `C` or `F` | `{"city": "London", "lat": 51.51, "lon": -0.13, "unit": "C"}` |
+| *(automatic)* | A badge beside the weather shows the days left on your provider subscription: green, amber in the last 7 days, red **Expired** once it lapses. Nothing to set | |
 | `adult_pin` | Turns on the PIN-locked adult section. Leave it empty to hide adult content completely | `"1234"` |
 | `vod_groups` | Organises the Movies & Series menu into sections of your provider's category IDs. The first section fills the Home screen | see `config.example.json` |
 

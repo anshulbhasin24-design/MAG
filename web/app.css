@@ -45,6 +45,14 @@ body.z-tabs .tab.focus i { display: none; }
 #weather img { width: 30px; height: 30px; margin: 4px 8px 0 0; vertical-align: top; }
 #weather .wt { display: inline-block; vertical-align: top; font-weight: 700; }
 #weather .wr { display: inline-block; vertical-align: top; margin-left: 10px; color: #8c8c8c; font-size: 14px; }
+/* Subscription days left, beside the weather. Green, amber in the last week, red once expired. */
+#acct { display: none; vertical-align: top; height: 38px; margin-right: 18px; padding-right: 18px;
+  border-right: 1px solid rgba(255,255,255,.22); font-size: 15px; }
+#acct.on { display: inline-block; }
+#acct b { display: inline-block; vertical-align: top; margin-top: 7px; height: 24px; line-height: 24px; padding: 0 10px;
+  border-radius: 12px; font-weight: 700; color: #fff; background: #2e7d32; }
+#acct.soon b { background: #b26a00; }
+#acct.over b { background: #e50914; }
 
 /* -------------------------------------------------------------------- home */
 #home { display: none; position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }

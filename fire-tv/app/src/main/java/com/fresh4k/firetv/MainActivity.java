@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
 
     // Android remote key -> the code the TV remote sends (see fkKeyMap in tv/app/transport.js).
     // The page maps those codes itself, so this file sends the TV codes, not the K.* values.
-    private static final Map<Integer, Integer> KEY_MAP = new HashMap<>();
+    static final Map<Integer, Integer> KEY_MAP = new HashMap<>();   // FireMainActivity uses it too
     static {
         KEY_MAP.put(KeyEvent.KEYCODE_BACK, 413);               // Back acts as the TV's Stop (closes a screen)
         KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_STOP, 413);

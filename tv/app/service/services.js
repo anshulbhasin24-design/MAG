@@ -46,7 +46,26 @@ function request(params, cb) {
 // Handshake + get_profile, like server.py Stalker.login().
 // Only device_id and device_id2 are required. sn, hw_version, hw_version_2 and
 // signature are sent only when set in config.json.
+var LOGIN_RETRY = 30000;      // after a refused login, wait this long before logging in again
+var lastProfile = null, lastProfileAt = 0;
+
 function login(cb) {
+  if (lastProfile && String(lastProfile.status || '0') !== '0' && Date.now() - lastProfileAt < LOGIN_RETRY) {
+    return cb(refusedMessage(lastProfile));          // refused moments ago: the portal rate-limits logins
+  }
+  session(function (err, profile) {
+    if (err) return cb(err);
+    var status = String((profile && profile.status) !== undefined ? profile.status : '0');
+    if (status !== '0') {
+      token = null;                                   // a refused login must not be used
+      return cb(refusedMessage(profile));
+    }
+    cb(null, { status: status });
+  });
+}
+
+// Handshake + get_profile; cb(err, profile) without judging the profile.
+function session(cb) {
   token = null;
   request({ type: 'stb', action: 'handshake', token: '', prehash: 'false' }, function (err, js) {
     if (err) return cb(err);
@@ -59,9 +78,63 @@ function login(cb) {
     });
     request(params, function (err2, profile) {
       if (err2) return cb(err2);
-      var status = String((profile && profile.status) !== undefined ? profile.status : '0');
-      if (status !== '0') return cb('login refused, status ' + status + ': ' + ((profile && profile.msg) || ''));
-      cb(null, { status: status });
+      lastProfile = profile || {};
+      lastProfileAt = Date.now();
+      cb(null, lastProfile);
+    });
+  });
+}
+
+// ------------------------------------------------ subscription days left
+// server.py account(): the header's "N days left" badge, beside the weather. The portal
+// gives the end date in get_profile ("expire_billing_date": "2026-12-12 00:00:00") and in
+// account_info get_main_info ("end_date": "12.12.2026 (-1 days)"). Asked once an hour.
+var ACCOUNT_TTL = 3600 * 1000;
+var accountCache = null;
+
+// The last day as "YYYY-MM-DD", or '' if the portal gave none.
+function expiry(profile, info) {
+  var vals = [profile && profile.expire_billing_date, profile && profile.end_date, info && info.end_date];
+  for (var i = 0; i < vals.length; i++) {
+    var v = String(vals[i] || ''), m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+    if (m) return m[1] + '-' + m[2] + '-' + m[3];
+    m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(v);
+    if (m) return m[3] + '-' + m[2] + '-' + m[1];
+  }
+  return '';
+}
+
+// Days from today to the end date; 0 = ends today, so expired.
+function daysLeft(iso) {
+  var p = iso.split('-'), now = new Date();
+  var end = new Date(+p[0], +p[1] - 1, +p[2]);
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((end - today) / 86400000);
+}
+
+// Why get_profile said no, in words the TV can show.
+function refusedMessage(profile) {
+  var end = expiry(profile, null);
+  if (end && daysLeft(end) <= 0) return 'Your IPTV subscription expired on ' + end + '. Renew it with your provider.';
+  return 'login refused, status ' + (profile && profile.status) + ': ' + ((profile && profile.msg) || '');
+}
+
+function account(cb) {
+  if (accountCache && Date.now() - accountCache.at < ACCOUNT_TTL) return cb(null, accountCache.data);
+  // The last login's profile, if recent, so the badge adds no login of its own (rate limits).
+  var fresh = lastProfile && Date.now() - lastProfileAt < ACCOUNT_TTL;
+  (fresh ? function (f) { f(null, lastProfile); } : session)(function (err, profile) {
+    if (err) return cb(err);
+    var active = String(profile.status !== undefined ? profile.status : '0') === '0';
+    if (!active) token = null;
+    var needInfo = !expiry(profile, null) && token;     // older portals: date only in get_main_info
+    (needInfo ? function (f) { request({ type: 'account_info', action: 'get_main_info' }, f); }
+              : function (f) { f('skip'); })(function (e, info) {
+      var end = expiry(profile, e ? null : info), data = {};
+      if (end) data = { expires: end, days: daysLeft(end), active: active };
+      else if (!active) data = { active: false };
+      accountCache = { at: Date.now(), data: data };
+      cb(null, data);
     });
   });
 }
@@ -221,6 +294,26 @@ function lockedSet(cb) {
   });
 }
 
+// server.py lang_rank(): a category's or group's place in config "language_order" (English,
+// then Hindi, by default), or after them all.
+function langRank(title) {
+  var order = cfg.language_order || [['ENGLISH', 'HOLLYWOOD'], ['HINDI', 'BOLLYWOOD']];
+  var prefix = String(title || '').split('|')[0].trim().toUpperCase();
+  for (var i = 0; i < order.length; i++) {
+    for (var j = 0; j < (order[i] || []).length; j++) {
+      if (String(order[i][j]).trim().toUpperCase() === prefix) return i;
+    }
+  }
+  return order.length;
+}
+
+// Stable sort (Node 12's sort is stable too, but this does not depend on it).
+function byRank(list, title) {
+  return list.map(function (x, i) { return { x: x, i: i, r: langRank(title(x)) }; })
+    .sort(function (a, b) { return a.r - b.r || a.i - b.i; })
+    .map(function (o) { return o.x; });
+}
+
 function vodCategoryList(cb) {
   callVod({ type: 'vod', action: 'get_categories' }, function (err, js) {
     if (err) return cb(err);
@@ -250,7 +343,7 @@ function vodCategoryList(cb) {
     if (wanted.length) {
       return cb(null, wanted.filter(function (i) { return byId[i]; }).map(function (i) { return byId[i]; }));
     }
-    cb(null, cats);
+    cb(null, byRank(cats, function (c) { return c.title; }));   // English and Hindi first
   });
 }
 
@@ -386,7 +479,8 @@ function groupLive(genres) {
     if (!groups[key]) { groups[key] = []; order.push(key); }
     groups[key].push({ g: g, parts: parts });
   });
-  order.slice().sort().forEach(function (key) {   // groups and their genres sorted by name
+  order = byRank(order.slice().sort(), function (k) { return k; });   // English, Hindi..., then by name
+  order.forEach(function (key) {                  // groups and their genres sorted by name
     var items = groups[key];
     if (items.length >= 2) {
       subs[key] = items.map(function (it) {
@@ -404,7 +498,7 @@ function groupLive(genres) {
       return x < y ? -1 : x > y ? 1 : 0;
     });
   });
-  var keys = order.slice().sort().concat(['OTHER']);
+  var keys = order.concat(['OTHER']);
   keys.forEach(function (key) {
     if (subs[key] && !top.some(function (t) { return t.group === key; })) {
       top.push({ id: 'grp:' + key, title: key + ' (' + subs[key].length + ')  >', group: key });
@@ -778,6 +872,8 @@ function route(p, params, cb) {
       return liveChannels(q.genre || '*', parseInt(q.page || 1, 10), cb);
     case '/api/live/link':
       return liveLink(q.cmd || '', cb);
+    case '/api/account':
+      return account(cb);
     default:
       return cb('not available on TV yet: ' + p);
   }

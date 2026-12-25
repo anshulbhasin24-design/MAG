@@ -1,6 +1,8 @@
 package com.fresh4k.firetv;
 
 import android.content.Intent;
+import android.media.AudioManager;
+import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.inputmethod.InputMethodManager;
@@ -19,6 +21,12 @@ import android.webkit.WebView;
  * - Alexa keeps the mic button to itself, and Fire TV usually has no Android speech
  *   recognizer, so voice search shows only where one exists. On the Fire TV keyboard you
  *   can still hold the mic button to dictate.
+ * - Fast forward, Rewind, Play/Pause (and CH+/-, Info, colour keys on remotes that have them)
+ *   are taken here, before the WebView. Fire OS's WebView often keeps media keys for itself,
+ *   so the page's player never saw them through MainActivity.onKeyDown. Holding Fast forward
+ *   or Rewind keeps seeking.
+ * - Volume and Mute always change the media volume, the one the video plays on. On a TV
+ *   controlled over HDMI-CEC, Fire OS passes that on to the TV or soundbar.
  */
 public class FireMainActivity extends MainActivity {
 
@@ -31,6 +39,12 @@ public class FireMainActivity extends MainActivity {
         public void keyboard() {
             runOnUiThread(new Runnable() { @Override public void run() { showKeyboard(); } });
         }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);   // volume keys: the video's volume, not the system's
     }
 
     @Override
@@ -51,6 +65,28 @@ public class FireMainActivity extends MainActivity {
             case KeyEvent.KEYCODE_MENU:
                 if (down && event.getRepeatCount() == 0) sendKey(JS_MENU);
                 return true;
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+                if (down) adjustVolume(event.getKeyCode());
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (down) sendKey(KEY_MAP.get(event.getKeyCode()));              // held: keeps seeking / zapping
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+            case KeyEvent.KEYCODE_INFO:
+            case KeyEvent.KEYCODE_PROG_RED:
+            case KeyEvent.KEYCODE_PROG_GREEN:
+            case KeyEvent.KEYCODE_PROG_YELLOW:
+            case KeyEvent.KEYCODE_PROG_BLUE:
+                if (down && event.getRepeatCount() == 0) sendKey(KEY_MAP.get(event.getKeyCode()));
+                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_BUTTON_A:            // game controller
                 // OK reaches the page as Enter either way. Marking it lets firetv.js tell the
@@ -60,6 +96,15 @@ public class FireMainActivity extends MainActivity {
             default:
                 return super.dispatchKeyEvent(event);
         }
+    }
+
+    /** Volume keys: the media stream, with Fire OS's own volume bar (and CEC to the TV where set up). */
+    private void adjustVolume(int keyCode) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        int dir = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE
+            : keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE;
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
     }
 
     private void sendSelect() {

@@ -119,6 +119,24 @@ final class Portal {
 
     /** Handshake + get_profile, like server.py Stalker.login(). */
     private void loginOnce() throws PortalError {
+        JSONObject po = session();
+        Object st = po.opt("status");
+        String status = st == null ? "0" : String.valueOf(st);
+        if (!"0".equals(status)) throw new PortalError(refusedMessage(po));
+    }
+
+    /** Why get_profile said no, in words the TV can show. */
+    static String refusedMessage(JSONObject po) {
+        int[] end = expiry(po, null);
+        long days = daysLeft(end);
+        if (days != Long.MIN_VALUE && days <= 0) {
+            return "Your IPTV subscription expired on " + isoDate(end) + ". Renew it with your provider.";
+        }
+        return "login refused, status " + po.opt("status") + ": " + po.optString("msg", "");
+    }
+
+    /** Handshake + get_profile; returns the profile without judging it. */
+    private JSONObject session() throws PortalError {
         token = null;
         Object hs = request(map("type", "stb", "action", "handshake", "token", "", "prehash", "false"));
         String t = hs instanceof JSONObject ? ((JSONObject) hs).optString("token", "") : "";
@@ -134,12 +152,87 @@ final class Portal {
             if (!cfg.optString(k, "").isEmpty()) p.put(k, cfg.optString(k, ""));
         }
         Object profile = request(p);
-        JSONObject po = profile instanceof JSONObject ? (JSONObject) profile : new JSONObject();
-        Object st = po.opt("status");
-        String status = st == null ? "0" : String.valueOf(st);
-        if (!"0".equals(status)) {
-            throw new PortalError("login refused, status " + status + ": " + po.optString("msg", ""));
+        lastProfile = profile instanceof JSONObject ? (JSONObject) profile : new JSONObject();
+        lastProfileAt = System.currentTimeMillis();
+        return lastProfile;
+    }
+
+    // ------------------------------------------------- subscription days left
+    // server.py account(): the header's "N days left" badge, beside the weather. The portal
+    // gives the end date in get_profile ("expire_billing_date": "2026-12-12 00:00:00") and in
+    // account_info get_main_info ("end_date": "12.12.2026 (-1 days)"). Asked once an hour.
+    private static final long ACCOUNT_TTL_MS = 3600L * 1000;
+    private static final Pattern ISO_DATE = Pattern.compile("^(\\d{4})-(\\d{2})-(\\d{2})");
+    private static final Pattern DOT_DATE = Pattern.compile("^(\\d{2})\\.(\\d{2})\\.(\\d{4})");
+    private JSONObject account, lastProfile;
+    private long accountAt, lastProfileAt;
+
+    /** The subscription's last day as {year, month, day}, or null if the portal gave none. */
+    static int[] expiry(JSONObject profile, JSONObject info) {
+        String[] vals = {
+            profile == null ? "" : profile.optString("expire_billing_date", ""),
+            profile == null ? "" : profile.optString("end_date", ""),
+            info == null ? "" : info.optString("end_date", "") };
+        for (String v : vals) {
+            if (v == null || "null".equals(v)) continue;
+            Matcher m = ISO_DATE.matcher(v);
+            if (m.find()) return new int[] { Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)) };
+            m = DOT_DATE.matcher(v);
+            if (m.find()) return new int[] { Integer.parseInt(m.group(3)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)) };
         }
+        return null;
+    }
+
+    /** Days from today to the end date (0 = ends today, so expired); MIN_VALUE if unknown. */
+    static long daysLeft(int[] ymd) {
+        if (ymd == null) return Long.MIN_VALUE;
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        java.util.Calendar end = (java.util.Calendar) today.clone();
+        end.clear();
+        end.set(ymd[0], ymd[1] - 1, ymd[2]);
+        java.util.Calendar t = (java.util.Calendar) today.clone();
+        t.clear();
+        t.set(today.get(java.util.Calendar.YEAR), today.get(java.util.Calendar.MONTH), today.get(java.util.Calendar.DAY_OF_MONTH));
+        return Math.round((end.getTimeInMillis() - t.getTimeInMillis()) / 86400000.0);   // round: DST days are 23/25 h
+    }
+
+    static String isoDate(int[] ymd) {
+        return ymd == null ? "" : String.format(java.util.Locale.US, "%04d-%02d-%02d", ymd[0], ymd[1], ymd[2]);
+    }
+
+    /** {expires: "YYYY-MM-DD", days: n, active: bool}; {} if the portal says nothing. Works when expired. */
+    synchronized JSONObject account() throws PortalError {
+        if (account != null && System.currentTimeMillis() - accountAt < ACCOUNT_TTL_MS) return account;
+        // The last login's profile, if recent, so the badge adds no login of its own: the
+        // portal rate-limits them. Otherwise log in now (the same session the catalog then uses).
+        JSONObject po = lastProfile;
+        if (po == null || System.currentTimeMillis() - lastProfileAt >= ACCOUNT_TTL_MS) po = session();
+        Object st = po.opt("status");
+        boolean active = st == null || "0".equals(String.valueOf(st));
+        if (!active && token != null) {
+            token = null;
+            loginError = refusedMessage(po);                 // login() waits LOGIN_RETRY_MS before asking again
+            loginFailedAt = System.currentTimeMillis();
+        }
+        JSONObject info = null;
+        if (expiry(po, null) == null && token != null) {     // older portals: date only in get_main_info
+            try {
+                Object js = request(map("type", "account_info", "action", "get_main_info"));
+                if (js instanceof JSONObject) info = (JSONObject) js;
+            } catch (PortalError e) { /* no date then */ }
+        }
+        int[] end = expiry(po, info);
+        JSONObject out = Json.obj();
+        if (end != null) {
+            Json.put(out, "expires", isoDate(end));
+            Json.put(out, "days", daysLeft(end));
+            Json.put(out, "active", active);
+        } else if (!active) {
+            Json.put(out, "active", false);
+        }
+        account = out;
+        accountAt = System.currentTimeMillis();
+        return out;
     }
 
     /** Logged-in call: log in on first use, and once more if the token expired. */
@@ -364,6 +457,27 @@ final class Portal {
     }
 
     // ------------------------------------------------------------------ VOD
+    /**
+     * server.py lang_rank(): a category's or group's place in config "language_order" (English,
+     * then Hindi, by default), or after them all. Mirrored in tv/app/service/services.js.
+     */
+    private static final String[][] LANGUAGE_ORDER = { { "ENGLISH", "HOLLYWOOD" }, { "HINDI", "BOLLYWOOD" } };
+
+    int langRank(String title) {
+        String prefix = (title == null ? "" : title).split("\\|", -1)[0].trim().toUpperCase();
+        JSONArray order = cfg.optJSONArray("language_order");
+        int n = order != null ? order.length() : LANGUAGE_ORDER.length;
+        for (int i = 0; i < n; i++) {
+            JSONArray names = order != null ? order.optJSONArray(i) : null;
+            int m = order != null ? (names == null ? 0 : names.length()) : LANGUAGE_ORDER[i].length;
+            for (int j = 0; j < m; j++) {
+                String name = order != null ? names.optString(j, "") : LANGUAGE_ORDER[i][j];
+                if (prefix.equals(name.trim().toUpperCase())) return i;
+            }
+        }
+        return n;
+    }
+
     private JSONArray vodCategoryList() throws PortalError {
         Object js = callVod(map("type", "vod", "action", "get_categories"));
         JSONArray cats = js instanceof JSONArray ? (JSONArray) js : new JSONArray();
@@ -408,7 +522,13 @@ final class Portal {
             }
             return out;
         }
-        return list;
+        List<JSONObject> sorted = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) sorted.add(list.optJSONObject(i));
+        // Stable sort: English and Hindi first, the provider's order within each.
+        Collections.sort(sorted, (a, b) -> langRank(a.optString("title", "")) - langRank(b.optString("title", "")));
+        JSONArray out = Json.arr();
+        for (JSONObject c : sorted) out.put(c);
+        return out;
     }
 
     JSONArray vodCategories() throws PortalError {
@@ -569,7 +689,8 @@ final class Portal {
             bucket.add(new Object[] { g, parts });
         }
         List<String> sortedKeys = new ArrayList<>(groups.keySet());
-        Collections.sort(sortedKeys);
+        Collections.sort(sortedKeys);                                  // by name...
+        Collections.sort(sortedKeys, (a, b) -> langRank(a) - langRank(b));   // ...after English, Hindi
         for (String key : sortedKeys) {
             List<Object[]> items = groups.get(key);
             if (items.size() >= 2) {
@@ -672,6 +793,7 @@ final class Portal {
                 return liveChannels(str(q, "genre", "*"), Json.intOr(q.opt("page"), 1));
             case "/api/live/link": return liveLink(str(q, "cmd", ""));
             case "/api/weather": return weather.get();
+            case "/api/account": return account();
             default: throw new PortalError("unknown path: " + path);
         }
     }

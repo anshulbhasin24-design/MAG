@@ -2235,12 +2235,36 @@
     });
   }
 
+  // Subscription days left, beside the weather. The server asks the portal once an hour
+  // (GET /api/account -> {expires: "2026-12-12", days: 23, active: true}); days <= 0 = expired.
+  var acctTimer;
+  function account() {
+    clearTimeout(acctTimer);
+    apiRaw('/api/account', {}, function (err, a) {
+      var el = $('acct');
+      if (err || !a || (a.days == null && a.active !== false)) {
+        el.className = '';
+        acctTimer = setTimeout(account, err ? 300000 : 3600000);
+        return;
+      }
+      var d = +a.days, text;
+      if (a.days != null && d <= 0) text = 'Expired';
+      else if (a.active === false) text = 'Inactive';          // blocked by the provider, end date not passed
+      else text = d + (d === 1 ? ' day left' : ' days left');
+      el.innerHTML = '<b>' + esc(text) + '</b>';
+      el.title = a.expires ? 'Subscription ends ' + a.expires : '';
+      el.className = 'on' + (a.active === false || d <= 0 ? ' over' : d <= 7 ? ' soon' : '');
+      acctTimer = setTimeout(account, 3600000);
+    });
+  }
+
   scale();
   window.addEventListener('resize', scale, false);
   window.addEventListener('load', scale, false);
   setTimeout(scale, 500);
   clock(); setInterval(clock, 15000);
   weather();
+  account();
   // Mouse / Magic Remote pointer: clicks only, no hover, so the pointer never
   // moves the highlight away from the remote's focus. Each click runs the same
   // action as pressing OK on that item. The wheel scrolls like the arrow keys.

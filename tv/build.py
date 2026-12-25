@@ -29,6 +29,8 @@ DEFAULTS = {
     "device_id": "", "device_id2": "",
     "user_agent": ("Mozilla/5.0 (Unknown; Linux) AppleWebKit/538.1 (KHTML, like Gecko) "
                    "MAG200 stbapp ver: 4 rev: 734 Mobile Safari/538.1"),
+    # Same as server.py: these languages first in Movies & Series and Live TV.
+    "language_order": [["ENGLISH", "HOLLYWOOD"], ["HINDI", "BOLLYWOOD"]],
 }
 
 

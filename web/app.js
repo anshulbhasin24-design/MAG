@@ -39,7 +39,9 @@
   };
   var CARD_W = 166;                   // Home: card width + gap
   var ROW_H = 316;                    // Home: height of one row (title + cards)
+  var CH_W = 195, CH_ROW_H = 200;     // Home: the same two for the row of channels
   var ROW_SLOTS = 5;                  // Home: the focused card sits at most this many cards from the left
+  var MIN_LIVE = 60;                  // seconds on a channel before it counts as viewed (not just zapped past)
   var MIN_RESUME = 30;                // seconds watched before a title counts as started
 
   var S = {
@@ -276,6 +278,7 @@
         var e = recentFor(row.items[row.idx].id);
         h = kb('OK', e && e.pos > 0 ? 'Resume' : 'Play') + kb('INFO', 'Details') + kc('yellow', 'Remove') + kc('blue', 'My List');
       }
+      else if (row.kind === 'live') h = kb('OK', 'Watch') + kc('yellow', 'Remove');
       else h = kb('OK', 'Details') + kb('PLAY', 'Play now') + kc('blue', 'My List');
     }
     else if (z === 'cats') h = kb('OK', 'Open') + kb('CH', 'Page') + kb(BACK, 'Menu');
@@ -304,6 +307,7 @@
   // recent: [{item, key, label, ref, pos, len, sname}], newest first. pos 0 = the next episode, not started.
   // seen: [{id: seriesId, eps: {episodeId: 1}}], newest first
   // searches: [text], newest first
+  // chans: [{item: channel, n: times viewed, at: last viewed (ms)}], most viewed first
   function favs() { return load('favs', []); }
   function byId(key) {                                // {id: entry} over STATE[key], for the many lookups a redraw makes
     if (!lookup[key]) {
@@ -335,6 +339,24 @@
     var r = load('recent', []), out = [];
     for (var j = 0; j < r.length; j++) if (r[j] && r[j].item && !r[j].item.adult) out.push(r[j].item);
     return out;
+  }
+  function chanItems() {                              // Home's "Most viewed channels"
+    var c = STATE.chans || [], out = [];
+    for (var i = 0; i < c.length && i < 15; i++) if (c[i] && c[i].item) out.push(c[i].item);
+    return out;
+  }
+  function countChannel(ch) {
+    var c = load('chans', []), e = null;
+    for (var i = 0; i < c.length; i++) if (c[i].item.id === ch.id) { e = c.splice(i, 1)[0]; break; }
+    c.push({ item: ch, n: (e ? e.n : 0) + 1, at: Date.now() });
+    c.sort(function (a, b) { return (b.n - a.n) || (b.at - a.at); });
+    save('chans', c.slice(0, 40));
+  }
+  function removeChannel(id) {
+    var c = load('chans', []), out = [];
+    for (var i = 0; i < c.length; i++) if (c[i].item.id !== id) out.push(c[i]);
+    save('chans', out);
+    toast('Removed from Most viewed channels');
   }
   function pruneResume(recent) {                      // keep only the resume points still in Continue watching
     var resume = load('resume', {}), keep = {}, k;
@@ -453,10 +475,11 @@
 
   // ------------------------------------------------------------------ home
   // Rows of cards under a large view of the focused title:
-  //   Continue watching, My List, then the first group of categories from the menu.
+  //   Continue watching, Most viewed channels, My List, then the first group of categories from the menu.
   function localRows() {
-    var rows = [], c = contItems(), f = shownFavs();
+    var rows = [], c = contItems(), l = chanItems(), f = shownFavs();
     if (c.length) rows.push({ id: 'cont', kind: 'cont', title: 'Continue watching', items: c, idx: 0, off: 0, done: true });
+    if (l.length) rows.push({ id: 'chans', kind: 'live', title: 'Most viewed channels', items: l, idx: 0, off: 0, done: true });
     if (f.length) rows.push({ id: 'favs', kind: 'favs', title: 'My List', items: f, idx: 0, off: 0, done: true });
     return rows;
   }
@@ -497,7 +520,7 @@
   }
   function cardsHtml(row, n, from, loaded) {
     var h = '';
-    for (var i = from; i < row.items.length; i++) h += tileHtml(row.items[i], 'h' + n + '_' + i, 'vod', row.kind, loaded);
+    for (var i = from; i < row.items.length; i++) h += tileHtml(row.items[i], 'h' + n + '_' + i, row.kind === 'live' ? 'live' : 'vod', row.kind, loaded);
     return h;
   }
   function skeleton(kind, count) {
@@ -512,7 +535,7 @@
     var h = S.home, html = '', n;
     for (n = 0; n < h.rows.length; n++) {
       var row = h.rows[n];
-      html += '<div class="row" id="r' + n + '"><div class="row-t">' + esc(row.title) + '</div><div class="strip">' +
+      html += '<div class="row' + (row.kind === 'live' ? ' live-row' : '') + '" id="r' + n + '"><div class="row-t">' + esc(row.title) + '</div><div class="strip">' +
         '<div class="strip-in" id="s' + n + '">' + (row.items.length ? cardsHtml(row, n, 0, true) : skeleton('vod', 8)) +
         '</div></div></div>';
     }
@@ -585,7 +608,7 @@
     if (n < h.r) h.r--;
     if (TABS[S.tab].id === 'home') drawHome();
   }
-  // Rebuild the two personal rows (they change when you watch or edit My List); keep the rest and the focus.
+  // Rebuild the personal rows (they change when you watch or edit My List); keep the rest and the focus.
   function homeRefresh() {
     var h = S.home, cur = h.rows[h.r], curId = cur && cur.id, old = {}, i, j;
     for (i = 0; i < h.rows.length; i++) old[h.rows[i].id] = h.rows[i];
@@ -615,11 +638,12 @@
     row.idx = Math.max(0, Math.min(row.idx, row.items.length - 1));
     cls($('h' + r + '_' + row.idx), 'focus', true);
     cls($('r' + r), 'cur', true);
-    var x = row.idx * CARD_W;                         // keep a card of look-ahead on both sides
-    if (x - row.off > ROW_SLOTS * CARD_W) row.off = x - ROW_SLOTS * CARD_W;
-    else if (x - row.off < CARD_W) row.off = Math.max(0, x - CARD_W);
+    var w = row.kind === 'live' ? CH_W : CARD_W, x = row.idx * w, y = 0;
+    if (x - row.off > ROW_SLOTS * w) row.off = x - ROW_SLOTS * w;     // keep a card of look-ahead on both sides
+    else if (x - row.off < w) row.off = Math.max(0, x - w);
+    for (var n = 0; n < r; n++) y += h.rows[n].kind === 'live' ? CH_ROW_H : ROW_H;
     move($('s' + r), -row.off, 0);
-    move($('rows-in'), 0, -r * ROW_H);
+    move($('rows-in'), 0, -y);
     if (now) drawHero(); else heroTimer = setTimeout(drawHero, FX ? 90 : 200);   // not on every step of a fast scroll
     homeLoadNear();
     if (row.kind === 'cat' && row.items.length - row.idx <= 7) rowLoad(row);
@@ -628,21 +652,26 @@
   function drawHero() {
     var h = S.home, row = h.rows[h.r], it = rowReady(row) ? row.items[row.idx] : null;
     var r = it && row.kind === 'cont' ? recentFor(it.id) : null;
+    var live = it && row.kind === 'live', pic = it ? (live ? it.logo : it.poster) : '';
     $('h-over').innerHTML = it ? esc(row.title) : '';
     $('h-title').innerHTML = it ? esc(it.name) : '';
-    $('h-meta').innerHTML = it ? metaHtml(it) : '';
+    $('h-meta').innerHTML = live ? channelMeta(it) : it ? metaHtml(it) : '';
     $('h-desc').innerHTML = it ? esc(it.description) : '';
     $('h-prog').className = r ? (r.pos > 0 && r.len ? 'on' : 'on next') : '';
     var art = $('h-art');
-    if (it && it.poster) {
-      art.style.backgroundImage = 'url("' + String(it.poster).replace(/"/g, '%22') + '")';
-      art.className = 'on';
+    if (pic) {
+      art.style.backgroundImage = 'url("' + String(pic).replace(/"/g, '%22') + '")';
+      art.className = live ? 'on logo' : 'on';
     } else art.className = '';
     if (r) {
       $('h-fill').style.width = (r.len ? pct(r.pos / r.len) : 0) + '%';
       $('h-left').innerHTML = esc((r.label && r.label !== it.name ? r.label + ' · ' : '') + leftText(r));
     }
-    ambient($('h-amb'), it ? it.poster : '', it && loadedImg('h' + h.r + '_' + row.idx, it.poster));
+    ambient($('h-amb'), pic, pic && loadedImg('h' + h.r + '_' + row.idx, pic));
+  }
+  function channelMeta(ch) {
+    var e = byId('chans')[ch.id], n = e ? e.n : 0;
+    return (ch.number ? 'Channel ' + esc(ch.number) + ' &nbsp;·&nbsp; ' : '') + 'Viewed ' + (n === 1 ? 'once' : num(n) + ' times');
   }
   function homeStep(r, dir) {                         // the next row with cards (a row that failed to load is stepped over)
     for (var i = r + dir; i >= 0 && i < S.home.rows.length; i += dir) if (rowReady(S.home.rows[i])) return i;
@@ -662,6 +691,10 @@
     else if (k === K.PGUP) homeFocus(h.r, Math.max(0, i - 6));
     else if (k === K.DOWN) { var dn = homeStep(h.r, 1); if (dn >= 0) homeFocus(dn); }
     else if (k === K.UP) { var up = homeStep(h.r, -1); if (up >= 0) homeFocus(up); else setZone('tabs'); }
+    else if (row.kind === 'live' && k !== K.BACK) {   // a channel: no details page, not for My List
+      if (k === K.OK || k === K.PLAY) playLive(i, false, false, row.items);
+      else if (k === K.YELLOW) { removeChannel(it.id); homeRefresh(); }
+    }
     else if (k === K.OK) { if (row.kind === 'cont') quickPlay(it); else openDetail(it); }
     else if (k === K.PLAY) quickPlay(it);
     else if (k === K.INFO) openDetail(it);
@@ -1594,6 +1627,10 @@
       if (P.started && P.resumeTo == null && o.kind === 'vod' && Math.floor(Date.now() / 1000) % 10 === 0) {
         saveProgress(o, P.pos(), P.len());
       }
+      if (P.started && o.channel && ++o.watched >= MIN_LIVE) {
+        countChannel(o.channel);
+        o.channel = null;                                // once per viewing
+      }
     }, 1000);
   };
 
@@ -1706,7 +1743,7 @@
     else if (P.landTo != null) {
       if (Math.abs(cur - P.landTo) < 15 || Date.now() > P.landUntil) P.landTo = null; else pos = P.landTo;
     }
-    var live = o.kind === 'live', ch = live && P.zapTo != null ? S.grid.items[P.zapTo] : null;
+    var live = o.kind === 'live', ch = live && P.zapTo != null ? liveItems()[P.zapTo] : null;
     $('osd-title').innerHTML = ch ? '<i>' + esc(ch.number) + '</i>' + esc(ch.name)
       : live ? '<i>' + esc(o.num) + '</i>' + esc(o.label) : esc(o.item.name);
     $('osd-sub').innerHTML = esc(live ? 'Live' : o.label !== o.item.name ? o.label : '');
@@ -2065,11 +2102,13 @@
   }
 
   var zapDir = 1;                              // which way a channel with no stream is skipped
-  function playLive(i, zapping, skipping) {
-    var ch = S.grid.items[i];
+  // The channels CH+/- goes through: the Live TV list, or Home's row when started from there.
+  function liveItems() { return P.list || S.grid.items; }
+  function playLive(i, zapping, skipping, list) {
+    if (!zapping && !skipping) { zapDir = 1; P.list = list || null; }
+    var ch = liveItems()[i];
     if (!ch) return;
     if (S.zone === 'grid') focusTile(i);
-    if (!zapping && !skipping) zapDir = 1;
     var tok = zapping ? ++P.reqTok : beginLoading(ch.name, 'Channel ' + ch.number);
     if (zapping) loaderText(ch.name, 'Channel ' + ch.number);
     api('/api/live/link', { cmd: ch.cmd }, function (err, res) {
@@ -2077,7 +2116,8 @@
       if (err || !res.url) return liveSkip(i, err || 'Channel unavailable');
       skipRun = 0;
       P.zapTo = null;
-      P.open(res.url, { kind: 'live', label: ch.name, num: ch.number, idx: i });
+      P.open(res.url, { kind: 'live', label: ch.name, num: ch.number, idx: i, watched: 0,
+        channel: S.adultOpen && !P.list ? null : ch });     // restricted content unlocked: keep no trace of what is viewed
     });
   }
 
@@ -2087,7 +2127,7 @@
   // doesn't loop forever.
   var skipRun = 0, MAX_SKIP = 5;
   function liveSkip(i, why) {
-    var n = S.grid.items.length;
+    var n = liveItems().length;
     if (i + zapDir < 0) zapDir = 1;
     var to = i + zapDir;
     if (skipRun >= MAX_SKIP || to >= n) {
@@ -2107,7 +2147,7 @@
   // CH+/CH- while watching: the name shows at once, the stream follows when the presses stop.
   var zapTimer;
   function zap(delta) {
-    var from = P.zapTo != null ? P.zapTo : P.o.idx, i = from + delta, n = S.grid.items.length;
+    var from = P.zapTo != null ? P.zapTo : P.o.idx, i = from + delta, n = liveItems().length;
     if (i < 0 || i >= n) return;
     zapDir = delta;
     P.zapTo = i;

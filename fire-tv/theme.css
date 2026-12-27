@@ -79,7 +79,7 @@ body.z-grid #grid .tile.focus .sub, body.z-home #rows .tile.focus .sub { color: 
 
 /* Live TV */
 .ch .art { border-radius: 14px; }
-body.z-grid #grid .tile.ch.focus .art { background: rgba(255,255,255,.14);
+body.z-grid #grid .tile.ch.focus .art, body.z-home #rows .tile.ch.focus .art { background: rgba(255,255,255,.14);
   box-shadow: 0 16px 32px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.12); }
 .ch .live { background: #ff453a; border-radius: 9px; }
 .tile.ch .name { color: rgba(235,235,245,.6); }

@@ -475,10 +475,22 @@ function liveGenres(group, cb) {
   });
 }
 
+// Live TV: these come first, in this order, in the list of groups and inside each group.
+var LIVE_FIRST = [/\bHINDI\b/i, /\bENGLISH\b/i, /\bNEWS\b/i, /\bSPORTS?\b/i, /\bCRICKET\b/i];
+function liveRank(title) {
+  for (var i = 0; i < LIVE_FIRST.length; i++) if (LIVE_FIRST[i].test(title || '')) return i;
+  return LIVE_FIRST.length;
+}
+function byLiveRank(list, title) {                // stable: ties keep their order
+  return list.map(function (x, i) { return { x: x, i: i, r: liveRank(title(x)) }; })
+    .sort(function (a, b) { return a.r - b.r || a.i - b.i; })
+    .map(function (o) { return o.x; });
+}
+
 // Same rule as server.py group_live(): All, then one row per group (from the first
-// '|' part). A group with one genre goes under OTHER.
+// '|' part). A group with one genre goes under OTHER, or gets its own row if it is in LIVE_FIRST.
 function groupLive(genres) {
-  var top = [], groups = {}, order = [], subs = {}, others = [];
+  var top = [], groups = {}, order = [], subs = {}, others = [], rows = [];
   genres.forEach(function (g) {
     if (g.id === '*') { top.push(g); return; }
     var parts = g.title.split('|');
@@ -486,7 +498,7 @@ function groupLive(genres) {
     if (!groups[key]) { groups[key] = []; order.push(key); }
     groups[key].push({ g: g, parts: parts });
   });
-  order = byRank(order.slice().sort(), function (k) { return k; });   // English, Hindi..., then by name
+  order = byRank(order.slice().sort(), function (k) { return k; });   // LIVE_FIRST go above these at the end
   order.forEach(function (key) {                  // groups and their genres sorted by name
     var items = groups[key];
     if (items.length >= 2) {
@@ -495,23 +507,25 @@ function groupLive(genres) {
         return { id: it.g.id, title: rest || key };
       });
     } else {
-      items.forEach(function (it) { others.push(it.g); });
+      items.forEach(function (it) { (liveRank(it.g.title) < LIVE_FIRST.length ? rows : others).push(it.g); });
     }
   });
   if (others.length) subs.OTHER = (subs.OTHER || []).concat(others);
   Object.keys(subs).forEach(function (key) {
     subs[key].sort(function (a, b) {
       var x = a.title.toUpperCase(), y = b.title.toUpperCase();
-      return x < y ? -1 : x > y ? 1 : 0;
+      return liveRank(x) - liveRank(y) || (x < y ? -1 : x > y ? 1 : 0);
     });
   });
   var keys = order.concat(['OTHER']);
   keys.forEach(function (key) {
-    if (subs[key] && !top.some(function (t) { return t.group === key; })) {
-      top.push({ id: 'grp:' + key, title: key + ' (' + subs[key].length + ')  >', group: key });
+    if (subs[key] && !rows.some(function (t) { return t.group === key; })) {
+      rows.push({ id: 'grp:' + key, title: key + ' (' + subs[key].length + ')  >', group: key });
     }
   });
-  return { top: top, subs: subs };
+  function isGroup(t) { return !!t.group; }        // on a tie, groups go before single genres
+  rows = rows.filter(isGroup).concat(rows.filter(function (t) { return !isGroup(t); }));
+  return { top: top.concat(byLiveRank(rows, function (t) { return t.group || t.title; })), subs: subs };
 }
 
 // server.py live_channels(): one page of channels for a genre.

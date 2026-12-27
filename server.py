@@ -71,10 +71,22 @@ def lang_rank(cfg, title):
     return len(order)
 
 
+# Live TV: these come first, in this order, in the list of groups and inside each group.
+LIVE_FIRST = [re.compile(r"\b%s\b" % w, re.I) for w in ("HINDI", "ENGLISH", "NEWS", "SPORTS?", "CRICKET")]
+
+
+def live_rank(title):
+    for i, word in enumerate(LIVE_FIRST):
+        if word.search(title or ""):
+            return i
+    return len(LIVE_FIRST)
+
+
 def group_live(genres, cfg=None):
     """Two-level Live TV menu. Returns (top, subs):
       top  - All, then one row per group (ENGLISH (21) >, SPORTS (25) >, ...)
-      subs - {group: [genres in that group]}; a group with one genre goes to OTHER.
+      subs - {group: [genres in that group]}; a group with one genre goes to OTHER,
+             unless it is one of LIVE_FIRST: that genre gets its own row in top.
     Mirrored in tv/app/service/services.js."""
     top, groups, order, subs = [], {}, [], {}
     for g in genres:
@@ -89,21 +101,27 @@ def group_live(genres, cfg=None):
         groups[key].append((g, parts))
     others = []
     cfg = cfg or DEFAULTS
-    order = sorted(order, key=lambda k: (lang_rank(cfg, k), k))   # English, Hindi..., then by name
+    order = sorted(order, key=lambda k: (live_rank(k), lang_rank(cfg, k), k))   # LIVE_FIRST, then by name
+    rows = []                                       # (rank, row): sorted by rank, else kept in this order
     for key in order:                               # groups and their genres sorted by name
         items = groups[key]
         if len(items) >= 2:
             subs[key] = [{"id": g["id"], "title": " | ".join(p.strip() for p in parts[1:]).strip() or key}
                          for g, parts in items]
         else:
-            others.extend(g for g, _ in items)
+            for g, _ in items:
+                if live_rank(g["title"]) < len(LIVE_FIRST):
+                    rows.append((live_rank(g["title"]), g))
+                else:
+                    others.append(g)
     if others:
         subs.setdefault("OTHER", []).extend(others)
     for key in subs:
-        subs[key].sort(key=lambda t: t["title"].upper())
+        subs[key].sort(key=lambda t: (live_rank(t["title"]), t["title"].upper()))
     for key in order + ["OTHER"]:
-        if key in subs and not any(t.get("group") == key for t in top):
-            top.append({"id": "grp:" + key, "title": "%s (%d)  >" % (key, len(subs[key])), "group": key})
+        if key in subs and not any(r.get("group") == key for _, r in rows):
+            rows.append((live_rank(key), {"id": "grp:" + key, "title": "%s (%d)  >" % (key, len(subs[key])), "group": key}))
+    top.extend(r for _, r in sorted(rows, key=lambda x: (x[0], "group" not in x[1])))
     return top, subs
 
 DEFAULTS = {

@@ -205,7 +205,7 @@ Enter and Esc. The demo's adult PIN is `0000`.
 
 **Screens**
 
-- **Home**: Continue watching, My List, then rows from your first `vod_groups`
+- **Home**: Continue watching, Most viewed channels, My List, then rows from your first `vod_groups`
   section. The top half describes the title under the cursor.
 - **Movies & Series** and **Live TV**: categories on the left, titles or
   channels on the right. Coming back to a category puts the cursor where it was.
@@ -227,7 +227,7 @@ Enter and Esc. The demo's adult PIN is `0000`.
 | Play | Play the selected title now, from where you left it |
 | Info | Open the title's page; during playback, show or hide the progress bar |
 | Blue | Add to or remove from My List |
-| Yellow | Remove from Continue watching |
+| Yellow | Remove from Continue watching or Most viewed channels |
 | Green | During playback: audio and subtitles. On the Search tab (Android TV): voice search |
 | Red | Reload the portal and refresh the cached lists |
 | Mic / Search key (Android TV) | Voice search |

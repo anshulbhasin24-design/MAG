@@ -738,6 +738,16 @@ final class Portal {
         return out;
     }
 
+    /** Live TV: these come first, in this order, in the list of groups and inside each group. */
+    private static final Pattern[] LIVE_FIRST = { word("HINDI"), word("ENGLISH"), word("NEWS"), word("SPORTS?"), word("CRICKET") };
+
+    private static Pattern word(String w) { return Pattern.compile("\\b" + w + "\\b", Pattern.CASE_INSENSITIVE); }
+
+    private static int liveRank(String title) {
+        for (int i = 0; i < LIVE_FIRST.length; i++) if (LIVE_FIRST[i].matcher(title == null ? "" : title).find()) return i;
+        return LIVE_FIRST.length;
+    }
+
     private static final class GroupedLive {
         final JSONArray top;
         final Map<String, JSONArray> subs;
@@ -746,12 +756,12 @@ final class Portal {
 
     /**
      * Same rule as server.py group_live(): All, then one row per group (from the first '|'
-     * part). A group with one genre goes under OTHER.
+     * part). A group with one genre goes under OTHER, or gets its own row if it is in LIVE_FIRST.
      */
     private GroupedLive groupLive(List<JSONObject> genres) {
         JSONArray top = Json.arr();
         Map<String, List<Object[]>> groups = new LinkedHashMap<>();
-        List<JSONObject> others = new ArrayList<>();
+        List<JSONObject> others = new ArrayList<>(), rows = new ArrayList<>();
         Map<String, JSONArray> subs = new HashMap<>();
         for (JSONObject g : genres) {
             if ("*".equals(g.optString("id"))) { top.put(g); continue; }
@@ -764,7 +774,7 @@ final class Portal {
         }
         List<String> sortedKeys = new ArrayList<>(groups.keySet());
         Collections.sort(sortedKeys);                                  // by name...
-        Collections.sort(sortedKeys, (a, b) -> langRank(a) - langRank(b));   // ...after English, Hindi
+        Collections.sort(sortedKeys, (a, b) -> langRank(a) - langRank(b));   // ...after the languages (LIVE_FIRST go above these at the end)
         for (String key : sortedKeys) {
             List<Object[]> items = groups.get(key);
             if (items.size() >= 2) {
@@ -782,7 +792,10 @@ final class Portal {
                 }
                 subs.put(key, arr);
             } else {
-                for (Object[] it : items) others.add((JSONObject) it[0]);
+                for (Object[] it : items) {
+                    JSONObject g = (JSONObject) it[0];
+                    (liveRank(g.optString("title", "")) < LIVE_FIRST.length ? rows : others).add(g);
+                }
             }
         }
         if (!others.isEmpty()) {
@@ -797,25 +810,32 @@ final class Portal {
             JSONArray arr = subs.get(key);
             if (arr == null) continue;
             boolean present = false;
-            for (int i = 0; i < top.length(); i++) {
-                if (key.equals(top.optJSONObject(i) == null ? null : top.optJSONObject(i).optString("group", null))) present = true;
-            }
+            for (JSONObject r : rows) if (key.equals(r.optString("group", null))) present = true;
             if (!present) {
                 JSONObject row = Json.obj();
                 Json.put(row, "id", "grp:" + key);
                 Json.put(row, "title", key + " (" + arr.length() + ")  >");
                 Json.put(row, "group", key);
-                top.put(row);
+                rows.add(row);
             }
         }
+        Collections.sort(rows, (a, b) -> rowRank(a) - rowRank(b));
+        for (JSONObject r : rows) top.put(r);
         return new GroupedLive(top, subs);
+    }
+
+    private static int rowRank(JSONObject row) {      // on a tie, groups go before single genres
+        return row.has("group") ? 2 * liveRank(row.optString("group", "")) : 2 * liveRank(row.optString("title", "")) + 1;
     }
 
     private static void sortByTitle(JSONArray arr) {
         List<JSONObject> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) list.add(arr.optJSONObject(i));
-        Collections.sort(list, (a, b) -> a.optString("title", "").toUpperCase()
-            .compareTo(b.optString("title", "").toUpperCase()));
+        Collections.sort(list, (a, b) -> {
+            String x = a.optString("title", "").toUpperCase(), y = b.optString("title", "").toUpperCase();
+            int d = liveRank(x) - liveRank(y);
+            return d != 0 ? d : x.compareTo(y);
+        });
         while (arr.length() > 0) arr.remove(arr.length() - 1);
         for (JSONObject o : list) arr.put(o);
     }

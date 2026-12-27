@@ -73,6 +73,9 @@ body.tab-home #browse { display: none; }
   overflow: hidden; display: none; background: #232323 no-repeat center; -webkit-background-size: cover; background-size: cover;
   box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
 #h-art.on { display: block; }
+/* A channel's logo there: whole, no card behind it */
+#h-art.logo { height: 152px; background-color: transparent; -webkit-background-size: contain; background-size: contain;
+  box-shadow: none; }
 #h-text { position: absolute; left: 52px; top: 78px; width: 760px; z-index: 1; }
 #h-over { height: 18px; line-height: 18px; font-size: 13px; font-weight: 900; letter-spacing: 3px; color: #e50914;
   text-transform: uppercase; white-space: nowrap; overflow: hidden; }
@@ -102,6 +105,10 @@ body.tab-home #browse { display: none; }
 .strip { position: relative; height: 282px; }
 .strip-in { position: absolute; left: 0; top: 0; height: 282px; padding: 10px 0 0 52px; white-space: nowrap; }
 .strip-in .tile { float: none; display: inline-block; vertical-align: top; margin: 0 16px 0 0; white-space: normal; }
+/* Most viewed channels: shorter. app.js: CH_ROW_H = height, CH_W = tile width + gap. */
+.live-row { height: 200px; }
+.live-row .strip, .live-row .strip-in { height: 166px; }
+.live-row .strip-in .tile { margin-right: 13px; }
 #h-fade { position: absolute; left: 0; bottom: 0; width: 1280px; height: 84px;
   background: -webkit-linear-gradient(top, rgba(20,20,20,0), #141414 62%);
   background: linear-gradient(to bottom, rgba(20,20,20,0), #141414 62%); }
@@ -207,11 +214,11 @@ body.z-grid #grid .tile.focus .sub, body.z-home #rows .tile.focus .sub { color: 
 .ch .live:before { content: ""; position: absolute; left: 6px; top: 6px; width: 6px; height: 6px; border-radius: 3px; background: #fff; }
 .tile.ch .name { margin-top: 8px; height: 20px; line-height: 20px; font-size: 15px; color: #b3b3b3; text-align: center; }
 .tile.ch .name i { margin-right: 6px; font-style: normal; color: #737373; }
-body.z-grid #grid .tile.ch.focus .art { background: rgba(255,255,255,.14); }
-body.z-grid #grid .tile.ch.focus .logo { -webkit-transform: scale(1.12); transform: scale(1.12); }
-body.z-grid #grid .tile.ch.focus .live { display: block; }
-body.z-grid #grid .tile.ch.focus .name { color: #fff; font-weight: 700; }
-body.z-grid #grid .tile.ch.focus .name i { color: #b3b3b3; }
+body.z-grid #grid .tile.ch.focus .art, body.z-home #rows .tile.ch.focus .art { background: rgba(255,255,255,.14); }
+body.z-grid #grid .tile.ch.focus .logo, body.z-home #rows .tile.ch.focus .logo { -webkit-transform: scale(1.12); transform: scale(1.12); }
+body.z-grid #grid .tile.ch.focus .live, body.z-home #rows .tile.ch.focus .live { display: block; }
+body.z-grid #grid .tile.ch.focus .name, body.z-home #rows .tile.ch.focus .name { color: #fff; font-weight: 700; }
+body.z-grid #grid .tile.ch.focus .name i, body.z-home #rows .tile.ch.focus .name i { color: #b3b3b3; }
 
 /* Placeholders while a list loads */
 .tile.sk .poster, .tile.sk .art { background: #1c1c1c; box-shadow: none; }

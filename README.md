@@ -222,6 +222,8 @@ Enter and Esc. The demo's adult PIN is `0000`.
 | Arrows / OK | Move / open |
 | Back | Back one screen; during playback, stop |
 | CH+ / CH− | Page through long lists; next/previous channel while watching live TV |
+| Next / Previous | During playback: next episode; start again, or the previous episode in the first 10 seconds. Live TV: next/previous channel |
+| Fast forward / Rewind | During playback: 2 min. In the menus: page through lists |
 | Play | Play the selected title now, from where you left it |
 | Info | Open the title's page; during playback, show or hide the progress bar |
 | Blue | Add to or remove from My List |
@@ -239,7 +241,7 @@ every screen lists the keys that work there. In the audio and subtitles menu,
 Press the remote's mic or search key, or Green on the Search tab, and say a title.
 
 **Adult content** appears only after you enter `adult_pin`, choose *Adult content (PIN)* in the
-menu: adult categories appear, with a *FOR ADULTS* group in Live TV. It locks again after 2 hours, whenever
+menu: adult categories (such as *RESTRICTED*, and any the provider marks as censored) appear, with a *FOR ADULTS* group in Live TV. It locks again after 2 hours, whenever
 the app restarts or the MAG reloads, or when you choose *Lock adult content*.
 Nothing you watch or search while it's unlocked is saved: no Continue watching,
 resume points, watched marks or recent searches.

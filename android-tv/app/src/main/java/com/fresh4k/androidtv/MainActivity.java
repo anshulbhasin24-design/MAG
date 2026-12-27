@@ -3,12 +3,16 @@ package com.fresh4k.androidtv;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.media.AudioManager;
 import android.speech.RecognizerIntent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -30,6 +34,10 @@ import java.util.concurrent.Executors;
  * The fresh4k UI (web/, staged into assets by stage.py) running on the TV itself. The portal
  * client is Portal.java, a port of the LG build's Node service. The page talks to it through
  * the fkNative bridge in tv/app/transport.js, the same way the LG build does.
+ *
+ * The remote: every key the page uses is taken in dispatchKeyEvent, before the WebView, which
+ * otherwise keeps media keys for itself. Many Android TV remotes have few keys, so Menu, or
+ * holding OK, opens an options panel with the actions of the missing ones (androidtv.js).
  */
 public class MainActivity extends Activity {
 
@@ -38,6 +46,9 @@ public class MainActivity extends Activity {
     private final ExecutorService work = Executors.newCachedThreadPool();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final int REQ_VOICE = 7;
+    /** Key code androidtv.js opens the options panel on (the JS ContextMenu key code). */
+    private static final int JS_MENU = 93;
+    private boolean okDown, okHeld;              // OK is down; and was held long enough to open the panel
 
     // Android remote key -> the code the TV remote sends (see fkKeyMap in tv/app/transport.js).
     // The page maps those codes itself, so this file sends the TV codes, not the K.* values.
@@ -50,6 +61,12 @@ public class MainActivity extends Activity {
         KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_PAUSE, 415);
         KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_REWIND, 412);
         KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 417);
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, 412);
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, 417);
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD, 412);
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_STEP_FORWARD, 417);
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_NEXT, 176);         // next episode / channel (K.NEXT in app.js)
+        KEY_MAP.put(KeyEvent.KEYCODE_MEDIA_PREVIOUS, 177);     // start again / previous episode or channel
         KEY_MAP.put(KeyEvent.KEYCODE_CHANNEL_UP, 33);          // sent as PageUp; the page maps it to next channel
         KEY_MAP.put(KeyEvent.KEYCODE_CHANNEL_DOWN, 34);        // sent as PageDown; previous channel
         KEY_MAP.put(KeyEvent.KEYCODE_INFO, 457);
@@ -95,6 +112,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** androidtv.js: the on-screen keyboard, and which keys the connected remotes have. */
+    final class Remote {
+        @JavascriptInterface
+        public void keyboard() {
+            ui.post(new Runnable() { @Override public void run() { showKeyboard(); } });
+        }
+
+        @JavascriptInterface
+        public boolean hasKey(int keyCode) {
+            return KeyCharacterMap.deviceHasKey(keyCode);
+        }
+    }
+
+    // SHOW_FORCED: the page focused the field from script, not from a tap, and an implicit request
+    // can be ignored then. requestFocus() only when the WebView lacks focus: otherwise Chromium
+    // moves the page's focus off the text field, and the keyboard has nothing to type into.
+    @SuppressWarnings("deprecation")
+    private void showKeyboard() {
+        if (web == null) return;
+        if (!web.hasFocus()) web.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && !imm.showSoftInput(web, InputMethodManager.SHOW_FORCED)) {
+            imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        }
+    }
+
     private void startVoice() {
         if (web == null) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -130,11 +173,73 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (web != null && isVoiceKey(event.getKeyCode())) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) startVoice();
+        if (web == null) return super.dispatchKeyEvent(event);
+        int code = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean first = down && event.getRepeatCount() == 0;
+        if (isVoiceKey(code)) {
+            if (first) startVoice();
             return true;
         }
-        return super.dispatchKeyEvent(event);
+        switch (code) {
+            case KeyEvent.KEYCODE_MENU:
+                if (first) sendKey(JS_MENU);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+            case KeyEvent.KEYCODE_MEDIA_STEP_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (down) sendKey(KEY_MAP.get(code));      // held: keeps seeking / zapping
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+            case KeyEvent.KEYCODE_INFO:
+            case KeyEvent.KEYCODE_PROG_RED:
+            case KeyEvent.KEYCODE_PROG_GREEN:
+            case KeyEvent.KEYCODE_PROG_YELLOW:
+            case KeyEvent.KEYCODE_PROG_BLUE:
+                if (first) sendKey(KEY_MAP.get(code));
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_BUTTON_A:                // game controller
+                okKey(event);
+                return true;
+            default:
+                return super.dispatchKeyEvent(event);      // D-pad, digits; Back goes to onKeyDown; volume to the TV
+        }
+    }
+
+    /** OK acts when released, so that holding it can open the options panel instead. */
+    private void okKey(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0) {
+                okDown = true;
+                okHeld = false;
+            } else if (okDown && !okHeld
+                    && (event.isLongPress()
+                        || event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout())) {
+                okHeld = true;
+                sendKey(JS_MENU);
+            }
+        } else if (event.getAction() == KeyEvent.ACTION_UP) {
+            if (okDown && !okHeld && !event.isCanceled()) sendSelect();
+            okDown = false;
+        }
+    }
+
+    /** OK, marked so androidtv.js can tell it (open the keyboard) from the keyboard's own Enter (submit). */
+    private void sendSelect() {
+        web.evaluateJavascript(
+            "(function(){var e=document.createEvent('Event');e.initEvent('keydown',true,true);" +
+            "e.keyCode=13;e.which=13;e.fkSelect=true;document.dispatchEvent(e);})();", null);
     }
 
     @Override
@@ -157,6 +262,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);   // volume keys: the video's volume
         PortalService.start(this);                  // in case it isn't running yet (first run after install)
 
         try {
@@ -194,7 +300,10 @@ public class MainActivity extends Activity {
 
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Native(), "fkNative");
-        web.addJavascriptInterface(new Voice(), "fkVoiceNative");
+        if (getPackageManager().resolveActivity(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0) != null) {
+            web.addJavascriptInterface(new Voice(), "fkVoiceNative");
+        }
+        web.addJavascriptInterface(new Remote(), "fkRemote");
         web.loadUrl("file:///android_asset/web/index.html");
     }
 

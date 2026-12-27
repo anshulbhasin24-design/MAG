@@ -8,7 +8,9 @@ way the LG webOS build works (`tv/`). `server.py` is **not** needed.
   subtitle and details lookups.
 - `app/src/main/java/.../MainActivity.java`: a full-screen WebView that loads the UI
   from the app's assets, and the `fkNative` bridge the page calls into.
-- `stage.py`: copies `web/` and `tv/app/transport.js` into the app's assets, with your
+- `androidtv.js`: the remote's options panel, key hints and on-screen keyboard.
+- `theme.css`: the look, a copy of the Fire TV app's.
+- `stage.py`: copies `web/`, `tv/app/transport.js` and the two files above into the app's assets, with your
   `config.json` (the same file the LG and MAG builds use). Gradle runs it on every build.
 
 ## What to install first (on the build PC)
@@ -46,21 +48,21 @@ latest `web/`, `tv/app/transport.js` and `config.json` every time.
 | Remote | Does |
 |---|---|
 | D-pad, OK | navigate and select |
-| Back | back one screen (the page's Back). At the home screen it does nothing: press **Home** to leave |
-| Play / Pause, Stop, Rewind, Fast forward | play-pause, close the player, rewind, fast-forward |
-| Channel up / down | next / previous channel in Live TV |
-| Red / Green / Yellow / Blue | the page's colour-key actions, if the remote has them |
-| Info | details |
+| Menu, or **hold OK** | options: the screen's extra actions (My List, Details, Subtitles, Next episode...), for remotes without the keys below |
+| Back | back one screen; during playback, stop. At the home screen it does nothing: press **Home** to leave |
+| Play / Pause | play the selected title now; pause while playing |
+| Fast forward / Rewind | 2 min forward / back, hold to keep going. In the menus: next / previous page |
+| Next | next episode, or next channel in Live TV. In the menus: next page |
+| Previous | start again; in the first 10 seconds, the previous episode. Live TV: previous channel. In the menus: previous page |
+| Stop | close the player |
+| Channel up / down | next / previous channel in Live TV; page through lists |
+| Red / Green / Yellow / Blue, Info | the page's colour-key actions and details, if the remote has them |
 
-## Not tested yet: check these on the TV first
+The key hints at the bottom of the screen leave out keys the remote doesn't have and show
+**HOLD OK More** instead. `androidtv.js` does this, `MainActivity.java` catches the keys.
 
-- **The Java port has not run against the real portal.** It compiles against the
-  `org.json` library, and its helpers (titles, stream-URL cleaning, live-TV grouping,
-  subtitle timing and WebVTT output) were spot-checked. Log in, browse, play a
-  movie, use Live TV and check resume points.
-- **Video**: the streams are HLS (`.m3u8`). The Android WebView plays them only if its
-  `<video>` supports HLS on that device. If playback fails, the fix is to add hls.js
-  to `web/`.
-- **Not built here**: this machine has no Android SDK, so the APK has not been built.
-- **Subtitles**: the WebVTT path is the same as on the LG. Check that Green → subtitles
-  shows a track and the timing is right.
+OK on the search field or the PIN prompt opens the TV's keyboard. Number keys work for the PIN too.
+
+## Tested
+
+On a Sony BRAVIA 4K (Android 9): the keys above, the PIN lock, VOD and Live TV playback, search.

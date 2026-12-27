@@ -112,7 +112,7 @@ both steps and installs the result.
 | Back | Back one screen; during playback, stop |
 | ☰ Menu | **Options**: the actions other remotes have colour keys for on this screen: My List, Remove from Continue watching, Details, Next/Previous page, Reload, Subtitles. Choose one with OK |
 | ⏯ Play/Pause | Play the selected title now; pause while playing |
-| ⏪ ⏩ | Rewind, fast forward (2 min) |
+| ⏪ ⏩ | Rewind, fast forward (2 min). In the menus: previous / next page |
 | Home | Leave the app |
 
 The key hints at the bottom of the screen show **☰ More** when the options panel has

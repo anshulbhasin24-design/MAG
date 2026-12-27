@@ -259,9 +259,12 @@ function clearCache(cb) {
 
 // Adult content is locked by default: categories whose title says so, plus any
 // ids in config "locked_categories", are hidden from the menu and from search.
-// The portal's own "censored" flag is 0 on everything, so it can't be used.
+// So are the ones the portal itself flags "censored".
 // Set "adult_lock": false in config.json to turn this off.
-var ADULT_TITLE = /adult|18\+|xxx|porn/i;
+var ADULT_TITLE = /adult|restrict|18\+|xxx|porn/i;
+function isAdult(c) {        // a category or genre; server.py is_adult()
+  return ADULT_TITLE.test(c.title || '') || String(c.censored) === '1' || c.censored === true;
+}
 var lockedCache = null;
 var adultUnlocked = false;   // set by the PIN; resets when the service restarts
 
@@ -279,7 +282,7 @@ function lockedFrom(js) {
   var set = {};
   (cfg.locked_categories || []).forEach(function (i) { set[String(i)] = true; });
   (js || []).forEach(function (c) {
-    if (ADULT_TITLE.test(c.title || '')) set[String(c.id)] = true;
+    if (isAdult(c)) set[String(c.id)] = true;
   });
   return set;
 }
@@ -365,7 +368,11 @@ function vodCategories(cb) {
   vodCategoryList(function (err, list) {
     if (err) return cb(err);
     var row = adultRow();
-    cb(null, row ? list.concat([row]) : list);
+    if (!row) return cb(null, list);
+    adultIds(function (e2, adult) {              // app.js clears titles saved before their category was locked
+      if (!e2) row.ids = Object.keys(adult);
+      cb(null, list.concat([row]));
+    });
   });
 }
 
@@ -455,7 +462,7 @@ function liveGenres(group, cb) {
     if (err) return cb(err);
     var genres = [];
     (js || []).forEach(function (g) {
-      if (lockActive() && ADULT_TITLE.test(g.title || '')) return;
+      if (lockActive() && isAdult(g)) return;
       genres.push({ id: String(g.id), title: g.title });
     });
     var grouped = groupLive(genres);

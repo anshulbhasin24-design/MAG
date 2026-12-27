@@ -30,7 +30,7 @@ final class Portal {
     private static final String AUTH = "AUTH";
     private static final long VOD_TTL_MS = 24L * 3600 * 1000;
     private static final int CACHE_MAX = 300, SUB_CACHE_MAX = 40, VOD_LIST_PAGES_CACHED = 5;
-    private static final Pattern ADULT_TITLE = Pattern.compile("adult|18\\+|xxx|porn", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ADULT_TITLE = Pattern.compile("adult|restrict|18\\+|xxx|porn", Pattern.CASE_INSENSITIVE);
     private static final Pattern PREDVD = Pattern.compile("PRE\\s*DVD", Pattern.CASE_INSENSITIVE);
 
     private final JSONObject cfg;
@@ -409,6 +409,12 @@ final class Portal {
         return adultUnlocked;
     }
 
+    /** A category or genre to lock: its title says so, or the portal flags it "censored". */
+    private static boolean isAdult(JSONObject c) {
+        String censored = Json.str(c, "censored");
+        return ADULT_TITLE.matcher(Json.str(c, "title")).find() || "1".equals(censored) || "true".equals(censored);
+    }
+
     /** Menu row to unlock or lock adult content; null unless adult_pin is set. */
     private JSONObject adultRow() {
         if (!Json.truthy(cfg.opt("adult_pin"))) return null;
@@ -426,7 +432,7 @@ final class Portal {
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject c = categories.optJSONObject(i);
                 if (c == null) continue;
-                if (ADULT_TITLE.matcher(Json.str(c, "title")).find()) set.put(Json.raw(c, "id"), true);
+                if (isAdult(c)) set.put(Json.raw(c, "id"), true);
             }
         }
         return set;
@@ -534,7 +540,11 @@ final class Portal {
     JSONArray vodCategories() throws PortalError {
         JSONArray list = vodCategoryList();
         JSONObject row = adultRow();
-        if (row != null) list.put(row);
+        if (row != null) {                       // ids: app.js clears titles saved before their category was locked
+            JSONArray ids = Json.arr();
+            for (String id : adultIds().keySet()) ids.put(id);
+            list.put(Json.put(row, "ids", ids));
+        }
         return list;
     }
 
@@ -641,7 +651,7 @@ final class Portal {
             JSONObject g = genres.optJSONObject(i);
             if (g == null) continue;
             String title = Json.str(g, "title");
-            if (ADULT_TITLE.matcher(title).find()) {
+            if (isAdult(g)) {
                 if (lockActive()) continue;
                 String[] parts = title.split("\\|");
                 adult.add(Json.put(Json.put(Json.obj(), "id", Json.raw(g, "id")), "title", parts[parts.length - 1].trim()));

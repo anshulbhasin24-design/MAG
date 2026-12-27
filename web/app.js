@@ -13,7 +13,8 @@
     BLUE: 115,                    // Ctrl+F4 on MAG, F4 on desktop
     RED: 112,                     // Ctrl+F1 on MAG: reloads the portal
     GREEN: 113,                   // Ctrl+F2 on MAG: audio & subtitles while playing
-    YELLOW: 114                   // Ctrl+F3 on MAG: remove from Continue watching
+    YELLOW: 114,                  // Ctrl+F3 on MAG: remove from Continue watching
+    NEXT: 176, PREV: 177          // Next / Previous track keys (Android TV remotes, media keyboards)
   };
 
   var TABS = [
@@ -676,8 +677,23 @@
   }
 
   // ---------------------------------------------------------- categories
+  // Titles saved before their category was locked carry no adult mark: take them out of
+  // Continue watching, and mark them in My List so they show only while unlocked.
+  function scrubAdult(ids) {
+    var bad = {}, i, f = favs(), marked = false, recent = load('recent', []), keep = [];
+    for (i = 0; i < ids.length; i++) bad[ids[i]] = 1;
+    for (i = 0; i < f.length; i++) if (!f[i].adult && bad[f[i].category_id]) marked = f[i].adult = true;
+    if (marked) save('favs', f);
+    for (i = 0; i < recent.length; i++) if (!bad[recent[i].item.category_id]) keep.push(recent[i]);
+    if (keep.length === recent.length) return;
+    save('resume', pruneResume(keep));
+    save('recent', keep);
+  }
   function noteAdult(cats) {                          // the menu's lock row tells us whether adult content is open
-    for (var i = 0; i < cats.length; i++) if (cats[i].adult) S.adultOpen = cats[i].adult === 'lock';
+    for (var i = 0; i < cats.length; i++) if (cats[i].adult) {
+      S.adultOpen = cats[i].adult === 'lock';
+      if (cats[i].ids) scrubAdult(cats[i].ids);
+    }
     if (S.adultOpen && !S.unlockAt) S.unlockAt = Date.now();     // unlocked elsewhere (the TV app or the MAG)
     if (!S.adultOpen) S.unlockAt = 0;
   }
@@ -1278,29 +1294,31 @@
   function recentReq(r, it) {
     return { item: it || r.item, key: r.key, label: r.label, ref: r.ref, start: r.pos || 0, sname: r.sname };
   }
-  // The episode after o, across the end of a season. cb(request) or cb(null).
-  function resolveNext(o, cb) {
+  // The episode after o (dir 1) or before it (dir -1), across seasons. cb(request) or cb(null).
+  function resolveNext(o, cb) { resolveStep(o, 1, cb); }
+  function resolveStep(o, dir, cb) {
     var ref = o.ref || {}, it = o.item;
     if (!ref.episode_id) return cb(null);         // a movie
-    function nextSeason() {
+    function otherSeason() {
       seasonsOf(it, function (err, seasons) {
         if (err) return cb(null);
         var s = -1;
         for (var i = 0; i < seasons.length; i++) if (String(seasons[i].id) === String(ref.season_id)) s = i;
-        if (s < 0 || s + 1 >= seasons.length) return cb(null);
-        seasonEps(it, seasons[s + 1].id, function (err2, eps) {
-          cb(err2 || !eps.length ? null : epReq(it, seasons[s + 1], eps, 0, 0));
+        var to = seasons[s + dir];
+        if (s < 0 || !to) return cb(null);
+        seasonEps(it, to.id, function (err2, eps) {
+          cb(err2 || !eps.length ? null : epReq(it, to, eps, dir > 0 ? 0 : eps.length - 1, 0));
         });
       });
     }
-    if (o.eps) return o.j + 1 < o.eps.length ? cb(epReq(it, o.season, o.eps, o.j + 1, 0)) : nextSeason();
+    if (o.eps) return o.eps[o.j + dir] ? cb(epReq(it, o.season, o.eps, o.j + dir, 0)) : otherSeason();
     seasonEps(it, ref.season_id, function (err, eps) {       // resumed from Continue watching: look the season up
       if (err) return cb(null);
       var j = -1;
       for (var i = 0; i < eps.length; i++) if (String(eps[i].id) === String(ref.episode_id)) j = i;
       var season = { id: ref.season_id, name: o.sname || String(o.label || '').split(' · ')[0] };
-      if (j >= 0 && j + 1 < eps.length) return cb(epReq(it, season, eps, j + 1, 0));
-      nextSeason();
+      if (j >= 0 && eps[j + dir]) return cb(epReq(it, season, eps, j + dir, 0));
+      otherSeason();
     });
   }
   function firstUnseen(it, eps) {                 // where to start a season: after the last episode watched
@@ -1678,6 +1696,7 @@
   function osdHint(o) {
     if (o.kind === 'live') return kb('▲ ▼', 'Channel') + kb(BACK, 'Exit');
     return kb('OK', 'Pause') + kb('◄ ►', '30 s') + kb('▲ ▼', '5 min') +
+      (LBL.skip && o.ref && o.ref.episode_id ? kb('NEXT', 'Next episode') + kb('PREV', 'Previous') : '') +
       kc('green', MAG ? 'Audio & subtitles' : 'Subtitles') + kb(BACK, 'Exit');
   }
   P.drawOsd = function () {
@@ -1728,6 +1747,30 @@
     }, 800);
   };
 
+  // Next key: the next episode. Previous key: back to the start of this one, or the episode
+  // before it when pressed in the first 10 seconds.
+  P.skip = function (dir) {
+    var o = P.o, tok = P.reqTok;
+    if (!P.started) return;
+    var at = P.seekTo != null ? P.seekTo : P.landTo != null ? P.landTo : P.pos();
+    function restart() {
+      clearTimeout(P.seekTimer);
+      P.seekTo = P.resumeTo = null;
+      P.seek(0);
+      P.land(0, 3000);
+      P.osd(true);
+    }
+    if (dir < 0 && at > 10) return restart();
+    resolveStep(o, dir, function (n) {
+      if (P.o !== o || tok !== P.reqTok || !P.started) return;   // left, or already moving on
+      if (!n) return dir < 0 ? restart() : toast('No next episode');
+      if (S.zone === 'pmenu') P.closeMenu();
+      P.stop();
+      P.o = null;
+      playVod(n);
+    });
+  };
+
   P.toggle = function () {
     if (!P.started) return;
     P.paused = !P.paused;
@@ -1746,8 +1789,8 @@
     if (k === K.GREEN) return P.openMenu();
     if (k === K.INFO) return P.osd(!S.flags.osd);
     if (live) {
-      if (k === K.UP || k === K.PGUP) return zap(-1);
-      if (k === K.DOWN || k === K.PGDN) return zap(1);
+      if (k === K.UP || k === K.PGUP || k === K.PREV) return zap(-1);
+      if (k === K.DOWN || k === K.PGDN || k === K.NEXT) return zap(1);
       if (k === K.OK) return P.osd(true);
       return;
     }
@@ -1758,6 +1801,8 @@
     else if (k === K.FFWD) P.nudge(1, 120);
     else if (k === K.DOWN) P.nudge(-1, 300);
     else if (k === K.UP) P.nudge(1, 300);
+    else if (k === K.NEXT) P.skip(1);
+    else if (k === K.PREV) P.skip(-1);
   }
   function startingKey(k) {                    // the stream has not been opened yet: Back simply calls it off
     if (k === K.BACK || k === K.STOP) P.exit();
@@ -1798,7 +1843,7 @@
     setFlag('upnext', false);
   }
   function upnextKey(k) {
-    if (k === K.OK || k === K.PLAY) playUp();
+    if (k === K.OK || k === K.PLAY || k === K.NEXT) playUp();
     else if (k === K.BACK || k === K.STOP) P.exit();
   }
 
@@ -2019,10 +2064,12 @@
     });
   }
 
-  function playLive(i, zapping) {
+  var zapDir = 1;                              // which way a channel with no stream is skipped
+  function playLive(i, zapping, skipping) {
     var ch = S.grid.items[i];
     if (!ch) return;
     if (S.zone === 'grid') focusTile(i);
+    if (!zapping && !skipping) zapDir = 1;
     var tok = zapping ? ++P.reqTok : beginLoading(ch.name, 'Channel ' + ch.number);
     if (zapping) loaderText(ch.name, 'Channel ' + ch.number);
     api('/api/live/link', { cmd: ch.cmd }, function (err, res) {
@@ -2034,13 +2081,16 @@
     });
   }
 
-  // A channel with no working stream: say so and move on to the next channel.
+  // A channel with no working stream: say so and move on to the next channel, or to the one
+  // before it when you were going down the list (from the first channel, up again).
   // Gives up after MAX_SKIP channels in a row, so a whole group with no streams
   // doesn't loop forever.
   var skipRun = 0, MAX_SKIP = 5;
   function liveSkip(i, why) {
     var n = S.grid.items.length;
-    if (skipRun >= MAX_SKIP || i + 1 >= n) {
+    if (i + zapDir < 0) zapDir = 1;
+    var to = i + zapDir;
+    if (skipRun >= MAX_SKIP || to >= n) {
       skipRun = 0;
       P.zapTo = null;
       P.close();
@@ -2049,9 +2099,9 @@
     }
     skipRun++;
     toast('No stream on this channel, trying the next one…');
-    if (P.o) P.o.idx = i + 1;
-    if (P.zapTo != null) P.zapTo = i + 1;
-    playLive(i + 1, !!P.o);
+    if (P.o) P.o.idx = to;
+    if (P.zapTo != null) P.zapTo = to;
+    playLive(to, !!P.o, true);
   }
 
   // CH+/CH- while watching: the name shows at once, the stream follows when the presses stop.
@@ -2059,6 +2109,7 @@
   function zap(delta) {
     var from = P.zapTo != null ? P.zapTo : P.o.idx, i = from + delta, n = S.grid.items.length;
     if (i < 0 || i >= n) return;
+    zapDir = delta;
     P.zapTo = i;
     P.reqTok++;                                // a channel still being fetched is no longer the one wanted
     P.osd(true, 'Switching…');
@@ -2073,6 +2124,12 @@
   // ------------------------------------------------------------------ keys
   var handlers = { tabs: tabsKey, home: homeKey, cats: catsKey, search: searchKey, find: findKey, grid: gridKey,
     detail: detailKey, starting: startingKey, player: playerKey, upnext: upnextKey, pmenu: pmenuKey, pin: pinKey };
+  // In the menus, Next / Fast forward and Previous / Rewind page through the list, like CH+/-.
+  var LISTS = { home: 1, cats: 1, grid: 1, detail: 1 };
+  function pageKey(k) {
+    if (!LISTS[S.zone]) return k;
+    return k === K.NEXT || k === K.FFWD ? K.PGDN : k === K.PREV || k === K.REW ? K.PGUP : k;
+  }
   // Map raw key events to K.* (MAG sends media keys as Alt+letter, CH+/- as Tab).
   function normKey(e) {
     var c = e.keyCode;
@@ -2102,7 +2159,7 @@
   // is left for the MAG firmware to handle, so we must NOT preventDefault it.
   var USED = {};
   [K.LEFT, K.UP, K.RIGHT, K.DOWN, K.OK, K.BACK, K.PGUP, K.PGDN,
-   K.PLAY, K.STOP, K.REW, K.FFWD, K.INFO, K.RED, K.BLUE, K.GREEN, K.YELLOW].forEach(function (c) { USED[c] = 1; });
+   K.PLAY, K.STOP, K.REW, K.FFWD, K.INFO, K.RED, K.BLUE, K.GREEN, K.YELLOW, K.NEXT, K.PREV].forEach(function (c) { USED[c] = 1; });
 
   // Volume: this firmware delivers the keys to us (107/109, mute 192+Alt) but
   // doesn't act on them, so we drive the player's volume directly.
@@ -2155,7 +2212,7 @@
     if (e.keyCode === 107 || e.keyCode === 187 || e.keyCode === 61) { setVol(5); e.preventDefault(); return; }
     if (e.keyCode === 109 || e.keyCode === 189 || e.keyCode === 173) { setVol(-5); e.preventDefault(); return; }
     if (e.keyCode === 192 && e.altKey) { toggleMute(); e.preventDefault(); return; }  // Mute
-    var nk = normKey(e);
+    var nk = pageKey(normKey(e));
     var h = handlers[S.zone];
     if (h && h(nk, e) === false) { scheduleLive(); return; }  // typing fell through
     if (USED[nk]) e.preventDefault();                 // only swallow our own keys

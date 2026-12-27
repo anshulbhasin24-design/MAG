@@ -32,7 +32,12 @@ WEB = os.path.join(ROOT, "web")
 # Adult content is locked by default. Same rule as tv/app/service/services.js:
 # categories (and live genres) whose title matches this are hidden everywhere.
 ADULT_UNLOCK_SECS = 2 * 3600          # restricted content locks itself again after this
-ADULT_TITLE = re.compile(r"adult|18\+|xxx|porn", re.I)
+ADULT_TITLE = re.compile(r"adult|restrict|18\+|xxx|porn", re.I)
+
+
+def is_adult(c):
+    """A category or genre to lock: its title says so, or the portal flags it "censored"."""
+    return bool(ADULT_TITLE.search(c.get("title") or "")) or str(c.get("censored") or "0") in ("1", "True")
 # Titles the portal marks as pre-release DVD prints, e.g. "Max (PREDVD)" or "(PRE DVD)".
 PREDVD_TITLE = re.compile(r"PRE\s*DVD", re.I)
 # The provider updates movies and series once a day, so VOD catalog answers are kept
@@ -525,13 +530,13 @@ class Stalker:
         }
 
     # -- Adult lock --------------------------------------------------------
-    # The portal's "censored" flag is 0 on everything, so lock by category:
-    # titles matching ADULT_TITLE, plus config "locked_categories". Turn off
+    # Lock by category: titles matching ADULT_TITLE, categories the portal flags
+    # "censored" (is_adult), plus config "locked_categories". Turn off
     # with "adult_lock": false in config.json. Mirrored in tv/app/service/services.js.
     def _locked_from(self, categories):
         locked = set(str(i) for i in self.cfg.get("locked_categories") or [])
         for c in categories or []:
-            if ADULT_TITLE.search(c.get("title") or ""):
+            if is_adult(c):
                 locked.add(str(c.get("id")))
         return locked
 
@@ -602,6 +607,8 @@ class Stalker:
     def vod_categories(self):
         out = self._vod_category_list()
         row = self.adult_row()
+        if row:                                      # app.js clears titles saved before their category was locked
+            row["ids"] = sorted(self._adult_ids())
         return out + [row] if row else out
 
     def vod_list(self, category, page, search=""):
@@ -795,7 +802,7 @@ class Stalker:
         genres, adult = [], []                         # unlocked adult genres: listed on their own
         for g in js or []:
             title = g.get("title") or ""
-            if not ADULT_TITLE.search(title):
+            if not is_adult(g):
                 genres.append({"id": str(g["id"]), "title": title})
             elif not lock:
                 adult.append({"id": str(g["id"]), "title": title.split("|")[-1].strip()})

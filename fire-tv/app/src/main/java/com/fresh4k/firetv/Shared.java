@@ -20,7 +20,8 @@ final class Shared {
 
     static synchronized Portal portal(Context ctx) throws Exception {
         if (portal == null) {
-            portal = new Portal(new JSONObject(new String(asset(ctx, "config.json"), StandardCharsets.UTF_8)));
+            portal = new Portal(new JSONObject(new String(asset(ctx, "config.json"), StandardCharsets.UTF_8)),
+                new java.io.File(ctx.getApplicationContext().getFilesDir(), "portal-session.json"));
         }
         return portal;
     }

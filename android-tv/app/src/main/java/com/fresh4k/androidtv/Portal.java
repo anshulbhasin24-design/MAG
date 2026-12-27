@@ -49,14 +49,17 @@ final class Portal {
     final WikiInfo wiki;
     final Weather weather;
 
-    Portal(JSONObject cfg) {
+    /** sessionFile keeps the login between app starts, so starting the app is not a new login. */
+    Portal(JSONObject cfg, java.io.File sessionFile) {
         this.cfg = cfg;
+        this.sessionFile = sessionFile;
         String portal = cfg.optString("portal", "http://fresh4k.cc");
         this.base = portal.replaceAll("/+$", "");
         this.endpoint = base + cfg.optString("api_path", "/stalker_portal/server/load.php");
         this.subtitles = new Subtitles(cfg.optString("user_agent", ""));
         this.wiki = new WikiInfo();
         this.weather = new Weather(cfg.optJSONObject("weather"));
+        this.token = loadToken();
     }
 
     // ------------------------------------------------------------- transport
@@ -96,24 +99,57 @@ final class Portal {
 
     // The portal rate-limits handshakes (HTTP 429, or a handshake with no token). The TV's UI and
     // the MAG share this client, so after a failed login wait before asking again, instead of
-    // every request starting its own handshake and keeping the limit going.
-    private static final long LOGIN_RETRY_MS = 30000;
-    private long loginFailedAt;
+    // every request starting its own handshake and keeping the limit going. The wait doubles
+    // while the portal keeps answering 429.
+    private static final long LOGIN_RETRY_MS = 30000, LOGIN_RETRY_MAX_MS = 120000;
+    private static final String LIMITED = "portal HTTP 429";
+    private long loginFailedAt, loginWaitMs = LOGIN_RETRY_MS;
     private String loginError;
+    private final java.io.File sessionFile;
+
+    /** Whose login the saved one is: a changed config.json must not reuse it. */
+    private String sessionKey() {
+        return endpoint + "|" + cfg.optString("mac", "") + "|" + cfg.optString("device_id", "");
+    }
+
+    private String loadToken() {
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(sessionFile))) {
+            return sessionKey().equals(in.readUTF()) ? in.readUTF() : null;
+        } catch (IOException e) {
+            return null;                         // none saved yet: log in
+        }
+    }
+
+    private void saveToken() {
+        try (java.io.DataOutputStream out = new java.io.DataOutputStream(new java.io.FileOutputStream(sessionFile))) {
+            out.writeUTF(sessionKey());
+            out.writeUTF(token);
+        } catch (IOException e) { /* the next start logs in */ }
+    }
+
+    private static String loginMessage(String error, long waitMs) {
+        long s = waitMs / 1000 + 1;
+        return LIMITED.equals(error) ? "The provider is limiting logins. Try again in " + s + " s"
+            : error + " (retrying in " + s + " s)";
+    }
 
     private synchronized void login() throws PortalError {
         long since = System.currentTimeMillis() - loginFailedAt;
-        if (loginError != null && since >= 0 && since < LOGIN_RETRY_MS) {
-            throw new PortalError(loginError + " (retrying in " + ((LOGIN_RETRY_MS - since) / 1000 + 1) + " s)");
+        if (loginError != null && since >= 0 && since < loginWaitMs) {
+            throw new PortalError(loginMessage(loginError, loginWaitMs - since));
         }
         try {
             loginOnce();
+            saveToken();
             loginError = null;
+            loginWaitMs = LOGIN_RETRY_MS;
         } catch (PortalError e) {
             token = null;                        // a half-done login must not be used
+            boolean limited = LIMITED.equals(e.getMessage());
+            loginWaitMs = limited && LIMITED.equals(loginError) ? Math.min(LOGIN_RETRY_MAX_MS, loginWaitMs * 2) : LOGIN_RETRY_MS;
             loginError = e.getMessage();
             loginFailedAt = System.currentTimeMillis();
-            throw e;
+            throw limited ? new PortalError(loginMessage(loginError, loginWaitMs - 1)) : e;
         }
     }
 
@@ -146,6 +182,11 @@ final class Portal {
             throw new PortalError("handshake returned no token: " + (got.length() > 200 ? got.substring(0, 200) : got));
         }
         token = t;
+        return profile();
+    }
+
+    /** get_profile with the login we have. */
+    private JSONObject profile() throws PortalError {
         Map<String, String> p = map("type", "stb", "action", "get_profile", "stb_type", cfg.optString("model", ""),
             "device_id", cfg.optString("device_id", ""), "device_id2", cfg.optString("device_id2", ""));
         for (String k : new String[] { "sn", "hw_version", "hw_version_2", "signature" }) {
@@ -206,13 +247,28 @@ final class Portal {
         // The last login's profile, if recent, so the badge adds no login of its own: the
         // portal rate-limits them. Otherwise log in now (the same session the catalog then uses).
         JSONObject po = lastProfile;
-        if (po == null || System.currentTimeMillis() - lastProfileAt >= ACCOUNT_TTL_MS) po = session();
+        if (po == null || System.currentTimeMillis() - lastProfileAt >= ACCOUNT_TTL_MS) {
+            po = null;
+            if (token != null) {                             // the login we have will do
+                try { po = profile(); } catch (PortalError e) { if (!AUTH.equals(e.getMessage())) throw e; }
+            }
+            if (po == null) {
+                long asked = System.currentTimeMillis();
+                try {
+                    login();
+                } catch (PortalError e) {                    // refused, e.g. expired: its profile has the date
+                    if (lastProfile == null || lastProfileAt < asked) throw e;
+                }
+                po = lastProfile;
+            }
+        }
         Object st = po.opt("status");
         boolean active = st == null || "0".equals(String.valueOf(st));
         if (!active && token != null) {
             token = null;
             loginError = refusedMessage(po);                 // login() waits LOGIN_RETRY_MS before asking again
             loginFailedAt = System.currentTimeMillis();
+            loginWaitMs = LOGIN_RETRY_MS;
         }
         JSONObject info = null;
         if (expiry(po, null) == null && token != null) {     // older portals: date only in get_main_info
@@ -237,12 +293,16 @@ final class Portal {
 
     /** Logged-in call: log in on first use, and once more if the token expired. */
     private Object call(Map<String, String> params) throws PortalError {
-        synchronized (this) { if (token == null) login(); }   // one login for requests that arrive together
+        String used;
+        synchronized (this) {                    // one login for requests that arrive together
+            if (token == null) login();
+            used = token;
+        }
         try {
             return request(params);
         } catch (PortalError e) {
             if (!AUTH.equals(e.getMessage())) throw e;
-            login();
+            synchronized (this) { if (token == null || token.equals(used)) login(); }   // unless another request just did
             return request(params);
         }
     }

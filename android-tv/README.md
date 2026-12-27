@@ -1,4 +1,4 @@
-# IP TV on Android TV
+# TV on Android TV
 
 A standalone Android TV app. The UI and the portal client both run on the TV, the same
 way the LG webOS build works (`tv/`). `server.py` is **not** needed.

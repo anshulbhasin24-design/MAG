@@ -1,4 +1,4 @@
-# IP TV on LG webOS
+# TV on LG webOS
 
 A standalone TV app: the UI and the portal client (`service/`) both run on the
 TV. Nothing else has to stay on, apart from the TV itself.

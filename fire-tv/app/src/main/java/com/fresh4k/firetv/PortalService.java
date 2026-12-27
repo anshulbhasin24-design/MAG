@@ -68,7 +68,7 @@ public class PortalService extends Service {
         } else {
             b = new Notification.Builder(this);
         }
-        Notification n = b.setContentTitle("IP TV")
+        Notification n = b.setContentTitle("TV")
             .setContentText("Serving the MAG portal on port " + PortalServer.PORT)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOngoing(true)

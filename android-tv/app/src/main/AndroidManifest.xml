@@ -19,7 +19,7 @@
     </queries>
 
     <application
-        android:label="IP TV"
+        android:label="TV"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"

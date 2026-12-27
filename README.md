@@ -1,4 +1,4 @@
-# IP TV (fresh4k)
+# TV (fresh4k)
 
 A Netflix-style TV interface for IPTV providers that use a **Stalker / Ministra
 portal** (the kind a MAG box logs in to with its MAC address). It shows your
@@ -33,7 +33,7 @@ posters are made up. With your provider you'll see real posters and channel logo
 
 ```
                  ┌───────────────────────────── Android TV ─────────────────────────────┐
- IPTV provider ◄─┤  IP TV app: logs in to the provider and plays on the TV              │
+ IPTV provider ◄─┤  TV app: logs in to the provider and plays on the TV                 │
  (Stalker portal)│  + a small built-in server on port 8080 that serves the MAG          │
                  └───────────────────────────────▲──────────────────────────────────────┘
                                                  │  http://TV_IP:8080/
@@ -155,7 +155,7 @@ change.
 3. Pick the TV in the device list at the top and press **▶ Run**.
 
 The build copies `web/` and your `config.json` into the app automatically.
-The app, **IP TV**, opens on the TV and appears among your apps.
+The app, **TV**, opens on the TV and appears among your apps.
 
 Command-line alternative (from the `android-tv` folder):
 
@@ -166,7 +166,7 @@ Command-line alternative (from the `android-tv` folder):
 ### Step 7: Point the MAG at the TV
 
 1. On a phone or the computer, open `http://TV_IP:8080/` in a browser. You
-   should see the IP TV interface. If you do, the TV is serving the MAG.
+   should see the app's interface. If you do, the TV is serving the MAG.
 2. On the MAG: **Settings → Servers → Portals**, set **Portal 1** to
    `http://TV_IP:8080/` and reboot the box.
 
@@ -258,7 +258,7 @@ storage, with `server.py` in `state.json`.
 | Two TVs or sticks keep having to log in | The provider allows one login per MAC, and every device built from the same `config.json` uses the same one. Switching between them is fine; using them at the same time makes each log the other out |
 | "Device conflict" / "device_id mismatch" | Copy all five IDs again (Step 3), including `sn`, `hw_version` and `hw_version_2` |
 | The TV and the MAG keep logging each other out of the provider's own portal | The provider allows one login per box. Use this app on both (they share one login), not the provider's portal on one of them |
-| The MAG shows a blank or error page | Open `http://TV_IP:8080/` in a browser. If it doesn't load, check that the TV is on and its IP hasn't changed, and open IP TV on the TV once |
+| The MAG shows a blank or error page | Open `http://TV_IP:8080/` in a browser. If it doesn't load, check that the TV is on and its IP hasn't changed, and open the TV app on it once |
 | No weather beside the clock | Check `weather` in `config.json`, rebuild (Step 6) |
 | Adult content doesn't appear | `adult_pin` must be set in `config.json`. Then choose *Adult content (PIN)* in the menu |
 

@@ -1,4 +1,4 @@
-# IP TV on Amazon Fire TV
+# TV on Amazon Fire TV
 
 The Android TV app (`android-tv/`) for Fire TV Stick, Fire TV Cube and Fire TV Edition
 TVs. This is a separate project with its own copy of the code: changing `android-tv/` or
@@ -69,7 +69,7 @@ computer* and choose **OK** (the script waits for it). The script then:
    (My List, resume points, settings) backed up first and put back after. A fresh install
    is the only way to make Fire TV show a new icon: it keeps the old one on updates, even
    after a restart.
-3. moves the **IP TV** tile to right after **Netflix** in Your Apps & Games, which puts it
+3. moves the **TV** tile to right after **Netflix** in Your Apps & Games, which puts it
    on the home screen's apps row
 4. opens the app
 
@@ -86,12 +86,12 @@ Run the same command again after changing `config.json` or `web/`. Options:
 **By hand** (any computer): `adb connect FIRE_IP:5555`, then from `fire-tv`:
 `gradlew installDebug` and `adb shell am start -n com.fresh4k.firetv/.FireMainActivity`. To
 place the tile: open the apps grid (the **⊞** tile on the home row) → **My Apps** → highlight
-**IP TV** → **☰** → **Move**, then move it next to Netflix and press **OK**.
+**TV** → **☰** → **Move**, then move it next to Netflix and press **OK**.
 
 ## The icon
 
 Fire TV's home row shows a sideloaded app's **square icon** (`ic_launcher.png`) with grey
-bars beside it, not its wide banner, so the square icon carries the whole "IP TV" logo. The
+bars beside it, not its wide banner, so the square icon carries the whole "TV" logo. The
 Your Apps & Games grid may show a plain blue ▶ placeholder for it instead: that comes from
 Fire TV, not from the app.
 
@@ -129,7 +129,7 @@ recognizer, which most don't. Use dictation on the keyboard instead.
 ## Not tested yet: check these on the Fire TV first
 
 Installed with `install.ps1` on a Fire TV Stick 4K Max (Fire OS 7): it logs in, shows the
-Home screen, and its tile sits next to Netflix with the IP TV icon. `firetv.js` was tested in a browser with simulated key presses. Not yet checked on
+Home screen, and its tile sits next to Netflix with the TV icon. `firetv.js` was tested in a browser with simulated key presses. Not yet checked on
 the stick:
 
 - **Keyboard**: OK on the search field opens the Fire TV keyboard, typing updates the
@@ -138,4 +138,4 @@ the stick:
 - **Video**: the streams are HLS (`.m3u8`), played by the Fire TV's WebView. If playback
   fails, the fix is the same as on Android TV: add hls.js to `web/`.
 - **The MAG portal at boot**: Fire OS can be strict about background apps. If the MAG
-  can't reach `http://FIRE_IP:8080/` after a restart, open IP TV once.
+  can't reach `http://FIRE_IP:8080/` after a restart, open the TV app once.

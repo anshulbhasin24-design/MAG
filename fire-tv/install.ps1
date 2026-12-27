@@ -1,4 +1,4 @@
-# Installs IP TV on an Amazon Fire TV, sets up its launcher icon and puts it next to Netflix.
+# Installs TV on an Amazon Fire TV, sets up its launcher icon and puts it next to Netflix.
 #
 #   powershell -ExecutionPolicy Bypass -File fire-tv\install.ps1 -Ip 192.168.1.40
 #
@@ -137,7 +137,7 @@ if ($installed -and $Update) {
 
 # ------------------------------------------------------------------ tile next to Netflix
 # Your Apps & Games describes each tile as "NAME\n\n row R column C". The first row there is the
-# home screen's apps row. Move IP TV to the place right after Netflix with the remote's keys.
+# home screen's apps row. Move TV to the place right after Netflix with the remote's keys.
 function Get-Tiles {
     Shell 'uiautomator dump /sdcard/fresh4k-ui.xml' | Out-Null
     $xml = Shell 'cat /sdcard/fresh4k-ui.xml'
@@ -152,13 +152,13 @@ function Get-Tiles {
 function Set-TilePlace {
     Shell "am start -n $Grid" | Out-Null
     $tiles = @()
-    for ($i = 0; $i -lt 15 -and -not ($tiles | Where-Object Name -eq 'IP TV'); $i++) {
+    for ($i = 0; $i -lt 15 -and -not ($tiles | Where-Object Name -eq 'TV'); $i++) {
         Start-Sleep -Seconds 2
         $tiles = Get-Tiles
     }
-    $me = $tiles | Where-Object Name -eq 'IP TV' | Select-Object -First 1
+    $me = $tiles | Where-Object Name -eq 'TV' | Select-Object -First 1
     $netflix = $tiles | Where-Object Name -eq 'Netflix' | Select-Object -First 1
-    if (-not $me) { Write-Host 'IP TV is not in Your Apps & Games yet: move it by hand (see README.md).' -ForegroundColor Yellow; return }
+    if (-not $me) { Write-Host 'TV is not in Your Apps & Games yet: move it by hand (see README.md).' -ForegroundColor Yellow; return }
     $cols = ($tiles | Measure-Object Col -Maximum).Maximum
     $index = { param($t) ($t.Row - 1) * $cols + ($t.Col - 1) }
     $mine = & $index $me
@@ -167,9 +167,9 @@ function Set-TilePlace {
         $theirs = & $index $netflix
         $target = if ($mine -lt $theirs) { $theirs } else { $theirs + 1 }
     }
-    if ($mine -eq $target) { Write-Host 'IP TV is already in place.'; Key @('HOME'); return }
+    if ($mine -eq $target) { Write-Host 'TV is already in place.'; Key @('HOME'); return }
 
-    # Put the focus on IP TV, then: Menu > Move, slide it to the target, OK.
+    # Put the focus on TV, then: Menu > Move, slide it to the target, OK.
     $at = $tiles | Where-Object Focused | Select-Object -First 1
     $r = if ($at) { $at.Row } else { 1 }; $c = if ($at) { $at.Col } else { 1 }
     $keys = @()
@@ -185,9 +185,9 @@ function Set-TilePlace {
     Key @('DPAD_CENTER')
     Start-Sleep -Seconds 2
 
-    $now = Get-Tiles | Where-Object Name -eq 'IP TV' | Select-Object -First 1
+    $now = Get-Tiles | Where-Object Name -eq 'TV' | Select-Object -First 1
     if ($now -and (& $index $now) -eq $target) {
-        Write-Host $(if ($netflix) { 'IP TV is next to Netflix.' } else { 'IP TV is first in the apps row (no Netflix found).' })
+        Write-Host $(if ($netflix) { 'TV is next to Netflix.' } else { 'TV is first in the apps row (no Netflix found).' })
     } else {
         Write-Host 'Could not confirm the tile''s place: check Your Apps & Games (see README.md).' -ForegroundColor Yellow
     }
@@ -195,11 +195,11 @@ function Set-TilePlace {
 }
 
 if (-not $NoPin -and $maker -match 'Amazon') {
-    Step 'Placing IP TV next to Netflix'
+    Step 'Placing TV next to Netflix'
     Set-TilePlace
 }
 
 # ------------------------------------------------------------------ open
-Step 'Opening IP TV'
+Step 'Opening TV'
 Shell "am start -n $Activity" | Out-Null
 Write-Host 'Done.' -ForegroundColor Green

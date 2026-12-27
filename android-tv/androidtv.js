@@ -1,4 +1,4 @@
-// IP TV on Android TV. Loaded after tv/app/transport.js and before web/app.js, in the
+// TV on Android TV. Loaded after tv/app/transport.js and before web/app.js, in the
 // Android TV build only (android-tv/stage.py). ES5, like the rest of the page. Based on
 // fire-tv/firetv.js.
 //

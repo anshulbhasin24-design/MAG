@@ -254,7 +254,8 @@ storage, with `server.py` in `state.json`.
 
 | Problem | Fix |
 |---|---|
-| "handshake returned no token" or HTTP 429 | The provider is rate-limiting logins. Wait 5–10 minutes. Retrying repeatedly makes it longer |
+| "The provider is limiting logins" (older versions: "handshake returned no token" or HTTP 429) | The app waits and tries again by itself. If it keeps coming back, leave it alone for 5–10 minutes: retrying repeatedly makes it longer |
+| Two TVs or sticks keep having to log in | The provider allows one login per MAC, and every device built from the same `config.json` uses the same one. Switching between them is fine; using them at the same time makes each log the other out |
 | "Device conflict" / "device_id mismatch" | Copy all five IDs again (Step 3), including `sn`, `hw_version` and `hw_version_2` |
 | The TV and the MAG keep logging each other out of the provider's own portal | The provider allows one login per box. Use this app on both (they share one login), not the provider's portal on one of them |
 | The MAG shows a blank or error page | Open `http://TV_IP:8080/` in a browser. If it doesn't load, check that the TV is on and its IP hasn't changed, and open IP TV on the TV once |

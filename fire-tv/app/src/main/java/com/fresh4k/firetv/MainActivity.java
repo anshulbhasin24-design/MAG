@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
                     JSONObject reply = new JSONObject();
                     try {
                         JSONObject req = new JSONObject(json);
-                        Object data = portal.route(req.optString("path", ""), req.optJSONObject("params"));
+                        Object data = portal.routeWaiting(req.optString("path", ""), req.optJSONObject("params"));
                         reply.put("ok", true);
                         reply.put("data", data);
                     } catch (Portal.PortalError e) {

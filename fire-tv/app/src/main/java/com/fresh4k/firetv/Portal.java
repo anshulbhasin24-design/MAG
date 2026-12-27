@@ -24,7 +24,9 @@ import java.util.regex.Pattern;
 final class Portal {
 
     static final class PortalError extends Exception {
-        PortalError(String message) { super(message); }
+        final long retryMs;                      // > 0: the portal is limiting logins; worth asking again then
+        PortalError(String message) { this(message, 0); }
+        PortalError(String message, long retryMs) { super(message); this.retryMs = retryMs; }
     }
 
     private static final String AUTH = "AUTH";
@@ -136,7 +138,8 @@ final class Portal {
     private synchronized void login() throws PortalError {
         long since = System.currentTimeMillis() - loginFailedAt;
         if (loginError != null && since >= 0 && since < loginWaitMs) {
-            throw new PortalError(loginMessage(loginError, loginWaitMs - since));
+            throw new PortalError(loginMessage(loginError, loginWaitMs - since),
+                LIMITED.equals(loginError) ? loginWaitMs - since : 0);
         }
         try {
             loginOnce();
@@ -149,7 +152,7 @@ final class Portal {
             loginWaitMs = limited && LIMITED.equals(loginError) ? Math.min(LOGIN_RETRY_MAX_MS, loginWaitMs * 2) : LOGIN_RETRY_MS;
             loginError = e.getMessage();
             loginFailedAt = System.currentTimeMillis();
-            throw limited ? new PortalError(loginMessage(loginError, loginWaitMs - 1)) : e;
+            throw limited ? new PortalError(loginMessage(loginError, loginWaitMs - 1), loginWaitMs) : e;
         }
     }
 
@@ -179,6 +182,7 @@ final class Portal {
         if (t.isEmpty()) {
             // Show what came back instead: there is no token in it, and it tells a refusal from a broken reply.
             String got = String.valueOf(hs);
+            if ("[]".equals(got)) throw new PortalError(LIMITED);   // the other way it limits logins
             throw new PortalError("handshake returned no token: " + (got.length() > 200 ? got.substring(0, 200) : got));
         }
         token = t;
@@ -837,6 +841,21 @@ final class Portal {
     }
 
     // ----------------------------------------------------------- dispatcher
+    /**
+     * route() for the TV's own page: when the portal is limiting logins, waits and asks once more
+     * instead of failing. The provider allows one login per MAC, so switching between two devices
+     * with the same MAC means a new login, which it may refuse for a few seconds.
+     */
+    Object routeWaiting(String path, JSONObject q) throws PortalError {
+        try {
+            return route(path, q);
+        } catch (PortalError e) {
+            if (e.retryMs <= 0 || e.retryMs > LOGIN_RETRY_MS) throw e;
+            try { Thread.sleep(e.retryMs + 200); } catch (InterruptedException i) { throw e; }
+            return route(path, q);
+        }
+    }
+
     /** Routes the page's /api/... paths. Returns a JSON value or throws PortalError. */
     Object route(String path, JSONObject q) throws PortalError {
         if (q == null) q = new JSONObject();
